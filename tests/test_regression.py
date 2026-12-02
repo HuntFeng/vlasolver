@@ -1,21 +1,19 @@
 """Toy-size regression tests: run every example and compare HDF5 checksums to references.
 
-Build once (CPU, OpenMP):
+Everything runs inside the CPU-only container (.devcontainer/kokkos_openmp.def):
 
-    apptainer exec .devcontainer/kokkos_cuda.sif scripts/build_kokkos_openmp.sh
-    apptainer exec .devcontainer/kokkos_cuda.sif cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release \
-        -DKokkos_DIR=$PWD/.deps/kokkos-openmp/lib/cmake/Kokkos -DCMAKE_PREFIX_PATH=$PWD/.deps/kokkos-openmp
-    apptainer exec .devcontainer/kokkos_cuda.sif cmake --build build-openmp -j
+    apptainer build .devcontainer/kokkos_openmp.sif .devcontainer/kokkos_openmp.def   # once
+    alias omp="apptainer exec .devcontainer/kokkos_openmp.sif"
+    omp cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release
+    omp cmake --build build-openmp -j
+    omp uv run pytest tests
 
-Run (the executables need the container's HDF5; the runner path must be absolute because each
-case runs in a temporary directory; pass `tests` explicitly so the custom options register):
-
-    export VLASOLVER_RUNNER="apptainer exec $PWD/.devcontainer/kokkos_cuda.sif"
-    uv run pytest tests
+Pass `tests` explicitly so the custom options (--build-dir, --runner, --rtol) register.
+Inside the container uv uses .venv-openmp, so the host's .venv is left alone.
 
 Regenerate references after a change that is *meant* to alter results:
 
-    uv run pytest tests --update-references
+    omp uv run pytest tests --update-references
 
 References come from the OpenMP build and are independent of OMP_NUM_THREADS. Against a CUDA
 build (--build-dir build-cuda, runner with --nv) six cases agree to 1e-8, but `sheath_rough_wall`

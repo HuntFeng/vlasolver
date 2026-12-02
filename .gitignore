@@ -19,3 +19,7 @@ dev.sh
 .venv/
 __pycache__/
 **/*.npz
+build-*/
+.venv-openmp/
+.uv-cache/
+pytest-tmp/

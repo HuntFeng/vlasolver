@@ -1,0 +1,73 @@
+# Build every example on CPU (OpenMP) and run the toy-size regression suite.
+#
+# Runs inside the prebuilt image from ci-image.yml, which already contains Kokkos,
+# KokkosKernels, HDF5, HighFive, uv and Python 3.14. Only vlasolver itself is compiled here.
+#
+# Local equivalent (same steps, same environment):
+#   apptainer exec .devcontainer/kokkos_openmp.sif cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release
+#   apptainer exec .devcontainer/kokkos_openmp.sif cmake --build build-openmp -j
+#   apptainer exec .devcontainer/kokkos_openmp.sif uv run pytest tests
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read # pull the CI image if it is private
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      # GHCR names must be lowercase, so the owner is written out instead of using
+      # github.repository_owner (HuntFeng)
+      image: ghcr.io/huntfeng/vlasolver-ci:openmp
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      UV_CACHE_DIR: .uv-cache
+      OMP_NUM_THREADS: 4 # GitHub's standard Linux runners have 4 cores
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-openmp --parallel "$(nproc)"
+
+      - name: Restore uv cache
+        uses: actions/cache@v4
+        with:
+          path: .uv-cache
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-
+
+      - name: Install Python dependencies
+        # --locked fails if uv.lock is out of date with pyproject.toml.
+        # Only the `test` group, not the notebook tools in `dev`.
+        run: uv sync --locked --no-dev --group test
+
+      - name: Regression tests
+        run: uv run --no-sync pytest tests -v --durations=10 --basetemp=pytest-tmp
+
+      - name: Upload outputs of failed runs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-outputs
+          path: pytest-tmp/
+          retention-days: 7
+
+      - name: Trim uv cache
+        if: always()
+        run: uv cache prune --ci

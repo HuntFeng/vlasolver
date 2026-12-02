@@ -1965,6 +1965,9 @@ dev = [
     { name = "notebook" },
     { name = "pytest" },
 ]
+test = [
+    { name = "pytest" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1986,6 +1989,7 @@ dev = [
     { name = "notebook", specifier = ">=7.5.0" },
     { name = "pytest", specifier = ">=9.2.0" },
 ]
+test = [{ name = "pytest", specifier = ">=9.2.0" }]
 
 [[package]]
 name = "wcwidth"

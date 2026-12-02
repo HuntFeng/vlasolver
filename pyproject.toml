@@ -15,13 +15,16 @@ dependencies = [
 ]
 
 [dependency-groups]
+test = [
+    "pytest>=9.2.0",
+]
 dev = [
+    { include-group = "test" },
     "jupynium>=0.2.7",
     "jupytext>=1.19.1",
     "jupyterlab-vim>=4.1.4",
     "nbclassic>=1.3.3",
     "notebook>=7.5.0",
-    "pytest>=9.2.0",
 ]
 
 [tool.pytest.ini_options]

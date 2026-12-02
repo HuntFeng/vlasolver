@@ -19,5 +19,5 @@ dev.sh
 .venv/
 __pycache__/
 **/*.npz
-.deps/
 build-*/
+.venv-openmp/

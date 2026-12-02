@@ -1,0 +1,132 @@
+Bootstrap: docker
+From: ubuntu:24.04
+
+%help
+    CPU-only (OpenMP + Serial) build and test environment for vlasolver.
+    Same library versions as kokkos_cuda.def, without CUDA. Used for the regression tests
+    and CI; use kokkos_cuda.sif for GPU runs.
+
+    Twin of kokkos_openmp.Dockerfile (same steps, same versions); keep the two in sync.
+    CI uses the Docker image ghcr.io/huntfeng/vlasolver-ci:openmp built from that file.
+    Instead of building this .def you can also convert that image:
+      apptainer pull .devcontainer/kokkos_openmp.sif docker://ghcr.io/huntfeng/vlasolver-ci:openmp
+
+      - CMake, build-essential (GCC 13), git
+      - HDF5 1.14.5 and HighFive 2.10.1
+      - Kokkos and KokkosKernels 4.5.01 (OpenMP + Serial, PIC so shared builds work later)
+      - uv with Python 3.14 for the Python tooling and pytest
+
+    Build:
+      apptainer build .devcontainer/kokkos_openmp.sif .devcontainer/kokkos_openmp.def
+
+    Build and test vlasolver (from the repository root):
+      apptainer exec .devcontainer/kokkos_openmp.sif cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release
+      apptainer exec .devcontainer/kokkos_openmp.sif cmake --build build-openmp -j
+      apptainer exec .devcontainer/kokkos_openmp.sif uv run pytest tests
+
+%post
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+
+    # core tools
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        wget \
+        build-essential \
+        cmake \
+        git \
+        ripgrep \
+        libinih-dev
+    rm -rf /var/lib/apt/lists/*
+
+    cd /tmp
+
+    # hdf5
+    export HDF5_VERSION=1.14.5
+    wget https://github.com/HDFGroup/hdf5/releases/download/hdf5_${HDF5_VERSION}/hdf5-${HDF5_VERSION}.tar.gz
+    tar -xzf hdf5-${HDF5_VERSION}.tar.gz
+    rm hdf5-${HDF5_VERSION}.tar.gz
+    cd hdf5-${HDF5_VERSION}
+    cmake -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DHDF5_ENABLE_ZLIB_SUPPORT=Off \
+    -DHDF5_ENABLE_SZIP_SUPPORT=Off \
+    -DBUILD_TESTING=Off
+    cmake --build build --parallel $(nproc)
+    cmake --install build --prefix /usr/local
+    cd /tmp && rm -rf hdf5-${HDF5_VERSION}
+
+    # highfive for easier hdf5 usage
+    export HIGHFIVE_VERSION=2.10.1
+    wget https://github.com/BlueBrain/HighFive/archive/refs/tags/v${HIGHFIVE_VERSION}.tar.gz -O highfive-${HIGHFIVE_VERSION}.tar.gz
+    tar -xzf highfive-${HIGHFIVE_VERSION}.tar.gz
+    rm highfive-${HIGHFIVE_VERSION}.tar.gz
+    cd HighFive-${HIGHFIVE_VERSION}
+    cmake -B build \
+    -DHIGHFIVE_USE_BOOST=Off \
+    -DHIGHFIVE_EXAMPLES=Off \
+    -DHIGHFIVE_UNIT_TESTS=Off
+    cmake --build build --parallel $(nproc)
+    cmake --install build --prefix /usr/local
+    cd /tmp && rm -rf HighFive-${HIGHFIVE_VERSION}
+
+    # kokkos framework, host backends only. No Kokkos_ARCH_* flag, so the binaries run on
+    # any x86-64 machine (CI runners included).
+    export KOKKOS_VERSION=4.5.01
+    wget https://github.com/kokkos/kokkos/releases/download/${KOKKOS_VERSION}/kokkos-${KOKKOS_VERSION}.tar.gz
+    tar -xzf kokkos-${KOKKOS_VERSION}.tar.gz
+    rm kokkos-${KOKKOS_VERSION}.tar.gz
+    cd kokkos-${KOKKOS_VERSION}
+    cmake -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_STANDARD=20 \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=On \
+    -DKokkos_ENABLE_OPENMP=On \
+    -DKokkos_ENABLE_SERIAL=On \
+    -DKokkos_ENABLE_DEPRECATED_CODE_4=Off
+    cmake --build build --parallel $(nproc)
+    cmake --install build --prefix /usr/local
+    cd /tmp && rm -rf kokkos-${KOKKOS_VERSION}
+
+    # kokkos-kernels for sparse matrix support
+    wget https://github.com/kokkos/kokkos-kernels/releases/download/${KOKKOS_VERSION}/kokkos-kernels-${KOKKOS_VERSION}.tar.gz
+    tar -xzf kokkos-kernels-${KOKKOS_VERSION}.tar.gz
+    rm kokkos-kernels-${KOKKOS_VERSION}.tar.gz
+    cd kokkos-kernels-${KOKKOS_VERSION}
+    cmake -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_STANDARD=20 \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=On \
+    -DKokkos_ROOT=/usr/local \
+    -DKokkosKernels_ENABLE_EXPERIMENTAL=On
+    cmake --build build --parallel $(nproc)
+    cmake --install build --prefix /usr/local
+    cd /tmp && rm -rf kokkos-kernels-${KOKKOS_VERSION}
+
+    # uv and Python 3.14, installed system-wide so they work for any user at runtime
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+    export UV_PYTHON_INSTALL_DIR=/opt/uv/python
+    uv python install 3.14
+    chmod -R a+rX /opt/uv
+
+%environment
+    export UV_PYTHON_INSTALL_DIR=/opt/uv/python
+    export UV_PYTHON_DOWNLOADS=never
+    # Keep the container's virtualenv apart from the host's .venv: both live in the
+    # bind-mounted repository, but their interpreters are at different paths.
+    export UV_PROJECT_ENVIRONMENT=.venv-openmp
+    # for better openmp performance
+    export OMP_PROC_BIND=spread
+    export OMP_PLACES=threads
+
+%labels
+    Author HuntFeng
+
+%test
+    cmake --version | head -1
+    uv --version
+    UV_CACHE_DIR=$(mktemp -d) uv python find 3.14
+    grep -q "define KOKKOS_ENABLE_OPENMP" /usr/local/include/KokkosCore_config.h
+    ! grep -q "define KOKKOS_ENABLE_CUDA" /usr/local/include/KokkosCore_config.h

@@ -8,9 +8,9 @@
 #include <iostream>
 #include <string>
 
-struct ImmersedWorld : World<ImmersedWorld, 1, ElectronModel::Boltzmann> {
-    ImmersedWorld(Grid<1>& grid)
-        : World<ImmersedWorld, 1, ElectronModel::Boltzmann>(grid) {
+struct ImmersedWorld : World<ImmersedWorld> {
+    ImmersedWorld(Grid& grid)
+        : World<ImmersedWorld>(grid, 1, ElectronModel::Boltzmann) {
         construct_surface();
         construct_permittivity();
         construct_normal_field();
@@ -72,7 +72,7 @@ struct ImmersedWorld : World<ImmersedWorld, 1, ElectronModel::Boltzmann> {
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({0, 0, ngc, ngc}, {nx, ny, nvx - ngc, nvy - ngc}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
-                auto [x, y, vx, vy] = grid.center(i, j, iv, jv, 0);
+                auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(0));
                 if (i < ngc) {
                     f(i, j, iv, jv, 0) =
                         (vx > 0.0) ? exp(-pow(vx - 5, 2)) * exp(-pow(vy, 2)) / 5 : 0.0; // left boundary, injection
@@ -152,24 +152,17 @@ int main(int argc, char* argv[]) {
     Kokkos::printf("Simulation control: dt: %f, total_time: %f, total_steps: %d, diag_steps: %d\n", dt, total_time,
                    total_steps, diag_steps);
 
-    Kokkos::Array<double, DIM> origin   = {x_min, y_min, vx_min, vy_min};         // origin of the grid
-    Kokkos::Array<double, DIM> size     = {Lx, Ly, Lvx, Lvy};                     // size of the grid
     Kokkos::Array<int, DIM> ncells_intr = {nx_intr, ny_intr, nvx_intr, nvy_intr}; // number of interior cells
 
-    Grid<1> grid(ncells_intr, ngc);
-    grid.set_grid(origin, size, 0);
+    Grid grid(ncells_intr, ngc, {x_min, y_min}, {Lx, Ly});
     ImmersedWorld world(grid);
+    // single kinetic ion species, normalized to itself, so m = q = T = 1
+    world.set_species(0, "i", 1.0, 1.0, 1.0, {vx_min, vy_min}, {Lvx, Lvy});
 
-    world.dt            = dt;          // time step size
-    world.total_time    = total_time;  // total simulation time
-    world.total_steps   = total_steps; // number of total_steps
-    world.diag_steps    = diag_steps;  // number of steps between diagnostics
-    world.species_names = {"i"};       // single kinetic ion species
-    // m, q, T are normalized to electron quantities. Here the single kinetic ion
-    // is normalized to itself, so its mass/charge/temperature all equal 1.
-    world.m = Kokkos::Array<double, 1>{1.0}; // ion mass (= electron mass)
-    world.q = Kokkos::Array<double, 1>{1.0}; // ion charge (= electron charge)
-    world.T = Kokkos::Array<double, 1>{1.0}; // ion temperature (= electron temperature)
+    world.dt          = dt;          // time step size
+    world.total_time  = total_time;  // total simulation time
+    world.total_steps = total_steps; // number of total_steps
+    world.diag_steps  = diag_steps;  // number of steps between diagnostics
 
     PoissonSolver2ndOrder poisson_solver(world, 1e-12);
     Writer writer(world, output_folder, output_prefix, {"ni", "phi", "Ex", "Ey"});

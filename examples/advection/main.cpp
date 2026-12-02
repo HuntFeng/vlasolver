@@ -6,9 +6,9 @@
 #include <Kokkos_Core.hpp>
 #include <string>
 
-struct ImmersedWorld : World<ImmersedWorld, 1, ElectronModel::Boltzmann> {
-    ImmersedWorld(Grid<1>& grid)
-        : World<ImmersedWorld, 1, ElectronModel::Boltzmann>(grid) {
+struct ImmersedWorld : World<ImmersedWorld> {
+    ImmersedWorld(Grid& grid)
+        : World<ImmersedWorld>(grid, 1, ElectronModel::Boltzmann) {
         construct_surface();      // fill eta
         construct_normal_field(); // base method, reads eta
     }
@@ -34,15 +34,15 @@ struct ImmersedWorld : World<ImmersedWorld, 1, ElectronModel::Boltzmann> {
         double sigma_x          = 0.05;
         int ivx_peak            = ngc + 1;
         int ivy_peak            = ngc;
-        auto [x, y, vx, vy]     = grid.center(0, 0, ivx_peak, ivy_peak);
+        auto [x, y, vx, vy]     = grid.center(0, 0, ivx_peak, ivy_peak, species_h(0));
         Kokkos::printf("Velocity of peak: (%f, %f)\n", vx, vy);
 
-        auto [dx, dy, dvx, dvy] = grid.spacing(0);
+        auto [dx, dy, dvx, dvy] = grid.spacing(species_h(0));
 
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({0, 0, 0, 0}, {nx, ny, nvx, nvy}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
-                auto [x, y, vx, vy] = grid.center(i, j, iv, jv, 0);
+                auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(0));
                 if (eta(i, j) <= 0.0)
                     return;
                 double f0 = Kokkos::exp(-Kokkos::pow((x - x0) / sigma_x, 2)) / (dvx * dvy);
@@ -124,22 +124,15 @@ int main(int argc, char* argv[]) {
                    x_min + Lx, y_min + Ly, vx_min + Lvx, vy_min + Lvy);
     Kokkos::printf("Grid size, interior (nx,ny,nvx,nvy): [%d, %d, %d, %d]\n", nx, ny, nvx, nvy);
 
-    Kokkos::Array<double, DIM> origin   = {x_min, y_min, vx_min, vy_min}; // origin of the grid
-    Kokkos::Array<double, DIM> size     = {Lx, Ly, Lvx, Lvy};             // size of the grid
-    Kokkos::Array<int, DIM> ncells_intr = {nx, ny, nvx, nvy};             // number of interior cells
+    Kokkos::Array<int, DIM> ncells_intr = {nx, ny, nvx, nvy}; // number of interior cells
 
-    Grid<1> grid(ncells_intr, ngc);
-    grid.set_grid(origin, size, 0);
+    Grid grid(ncells_intr, ngc, {x_min, y_min}, {Lx, Ly});
     ImmersedWorld world(grid);
-    world.species_names = {"i"}; // single kinetic ion species
-    // m, q, T are normalized to electron quantities. Here the single kinetic ion
-    // is normalized to itself, so its mass/charge/temperature all equal 1.
-    world.m = Kokkos::Array<double, 1>{1.0}; // ion mass (= electron mass)
-    world.q = Kokkos::Array<double, 1>{1.0}; // ion charge (= electron charge)
-    world.T = Kokkos::Array<double, 1>{1.0}; // ion temperature (= electron temperature)
+    // single kinetic ion species, normalized to itself, so m = q = T = 1
+    world.set_species(0, "i", 1.0, 1.0, 1.0, {vx_min, vy_min}, {Lvx, Lvy});
     double total_time   = 1.0;
     double CFL        = 1.0; // I know vx is 0.1, so CFL=1.0 is enough
-    double dt         = CFL * grid.spacing(0, 0)[0] / Lvx;
+    double dt         = CFL * grid.spacing()[0] / Lvx;
     int total_steps   = total_time / dt;
     int diag_steps    = total_steps;
     Kokkos::printf("Simulation control: dt: %f, total_time: %f, total_steps: %d, diag_steps: %d\n", dt, total_time,

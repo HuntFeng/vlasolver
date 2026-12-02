@@ -69,7 +69,7 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     World& world;
     // Value copy of the grid so cell geometry (center/spacing/ngc) is reachable
     // from device kernels without dereferencing the host-resident `world`.
-    Grid<World::nspecies> grid = world.grid;
+    Grid grid = world.grid;
     double tol;
     int gmres_m;
     int max_restart;
@@ -83,8 +83,8 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     // some useful params
     const int nx    = world.grid.ncells[0];
     const int ny    = world.grid.ncells[1];
-    const double dx = world.grid.spacing(0, 0)[0];
-    const double dy = world.grid.spacing(0, 0)[1];
+    const double dx = world.grid.spacing()[0];
+    const double dy = world.grid.spacing()[1];
 
     // diagonal scaling vector (D^{-1/2}) for preconditioner equilibration
     Kokkos::View<double*> D_inv_sqrt;

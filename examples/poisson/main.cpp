@@ -23,12 +23,12 @@
  *   [u]        = u^+ - u^-
  *   [beta u_n] = (4(x^2+y^2) - 0.1/(x^2+y^2) - 2)*(x*n_x + y*n_y)
  */
-struct ImmersedWorld : World<ImmersedWorld, 1, ElectronModel::Boltzmann> {
+struct ImmersedWorld : World<ImmersedWorld> {
     static constexpr double x0 = 0.02 * 2.23606797749979; // 0.02 * sqrt(5)
     static constexpr double y0 = 0.02 * 1.73205080756888; // 0.02 * sqrt(3)
 
-    ImmersedWorld(Grid<1>& grid)
-        : World<ImmersedWorld, 1, ElectronModel::Boltzmann>(grid) {
+    ImmersedWorld(Grid& grid)
+        : World<ImmersedWorld>(grid, 1, ElectronModel::Boltzmann) {
 
         construct_surface();
         construct_permittivity();
@@ -72,8 +72,8 @@ struct ImmersedWorld : World<ImmersedWorld, 1, ElectronModel::Boltzmann> {
         auto& jump_b            = this->jump_b;
         auto& eta               = this->eta;
         auto [nx, ny, nvx, nvy] = grid.ncells;
-        double dx               = grid.spacing(0, 0)[0];
-        double dy               = grid.spacing(0, 0)[1];
+        double dx               = grid.spacing()[0];
+        double dy               = grid.spacing()[1];
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({0, 0}, {nx, ny}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
                 auto [x, y]    = grid.center(i, j);
@@ -128,13 +128,10 @@ int main(int argc, char** argv) {
     const int n = (argc == 2) ? std::stoi(argv[1]) : 64;
 
     // Domain [-1, 1]^2
-    Kokkos::Array<double, DIM> origin   = {-1.0, -1.0, 0.0, 0.0};
-    Kokkos::Array<double, DIM> size     = {2.0, 2.0, 1.0, 1.0};
     Kokkos::Array<int, DIM> ncells_intr = {n, n, 1, 1};
     const int ngc                       = 3;
 
-    Grid<1> grid(ncells_intr, ngc);
-    grid.set_grid(origin, size, 0);
+    Grid grid(ncells_intr, ngc, {-1.0, -1.0}, {2.0, 2.0});
     ImmersedWorld world(grid);
     PoissonSolver2ndOrder poisson_solver(world);
 

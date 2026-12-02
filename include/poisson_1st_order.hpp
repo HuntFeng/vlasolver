@@ -87,7 +87,7 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
         int ngc         = grid.ngc;
         int nx          = u.extent(0);
         int ny          = u.extent(1);
-        auto [dx, dy]   = grid.spacing(0, 0);
+        auto [dx, dy]   = grid.spacing();
 
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({ngc, ngc}, {nx - ngc, ny - ngc}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
@@ -207,8 +207,8 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
         auto& eta_field = world.eta;
         auto& eps       = this->eps;
         auto& b         = world.jump_b;
-        double dx       = grid.spacing(0, 0)[0];
-        double dy       = grid.spacing(0, 0)[1];
+        double dx       = grid.spacing()[0];
+        double dy       = grid.spacing()[1];
         int nx          = grid.ncells[0];
         int ny          = grid.ncells[1];
         int ngc         = grid.ngc;
@@ -286,8 +286,8 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
     }
 
     void apply_boundary_conditions() {
-        double dx           = world.grid.spacing(0, 0)[0];
-        double dy           = world.grid.spacing(0, 0)[1];
+        double dx           = world.grid.spacing()[0];
+        double dy           = world.grid.spacing()[1];
         int nx              = world.grid.ncells[0];
         int ny              = world.grid.ncells[1];
         int ngc             = world.grid.ngc;

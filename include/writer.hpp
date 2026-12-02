@@ -9,8 +9,6 @@
 template <typename World>
 class Writer {
   private:
-    static constexpr int N = World::nspecies;
-
     World& world;
     std::set<std::string> diag_fields;
     std::string folder;
@@ -46,11 +44,11 @@ class Writer {
     }
 
     void write(double time) {
-        Kokkos::printf("(Writer) Writing step %zu at time %f\n", world.current_step, time);
+        Kokkos::printf("(Writer) Writing step %zu at time %f\n", world.step, time);
 
         std::ostringstream oss;
         size_t length = std::to_string(world.total_steps).length();
-        oss << std::setw(length) << std::setfill('0') << world.current_step;
+        oss << std::setw(length) << std::setfill('0') << world.step;
         HighFive::File file(folder + "/" + prefix + "_" + oss.str() + ".h5", HighFive::File::Overwrite);
         auto [nx, ny, nvx, nvy] = world.grid.ncells;
 
@@ -59,14 +57,14 @@ class Writer {
         // Per-species distribution ("f"+name) and number density ("n"+name) fields.
         // e.g. species_names = {"e","i"} -> fe/fi, ne/ni; {"i"} -> fi, ni.
         bool need_f = false, need_n = false;
-        for (int sp = 0; sp < N; ++sp) {
+        for (int sp = 0; sp < world.nspecies; ++sp) {
             need_f |= diag_fields.contains("f" + world.species_names[sp]);
             need_n |= diag_fields.contains("n" + world.species_names[sp]);
         }
 
         if (need_f) {
             auto f_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), world.f);
-            for (int sp = 0; sp < N; ++sp) {
+            for (int sp = 0; sp < world.nspecies; ++sp) {
                 std::string key = "f" + world.species_names[sp];
                 if (!diag_fields.contains(key))
                     continue;
@@ -81,7 +79,7 @@ class Writer {
 
         if (need_n) {
             auto n_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), world.n);
-            for (int sp = 0; sp < N; ++sp) {
+            for (int sp = 0; sp < world.nspecies; ++sp) {
                 std::string key = "n" + world.species_names[sp];
                 if (!diag_fields.contains(key))
                     continue;
@@ -116,7 +114,7 @@ class Writer {
             file.createDataSet("VTKHDF/CellData/Ey", Ey);
         }
 
-        for (const auto& [key, view] : world.extra_fields) {
+        for (const auto& [key, view] : world.diagnostics) {
             if (!diag_fields.contains(key))
                 continue;
             auto view_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), view);

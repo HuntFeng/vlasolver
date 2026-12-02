@@ -14,10 +14,10 @@
  * d^2phi/dx^2 = -int (fi - fe) dv
  * where mu = m_i / m_e is the mass ratio of the ion to the electron.
  *
- * This solver is templated on the World type, which carries a compile-time
- * species count (World::nspecies) and electron closure (World::electron_model).
- * - Kinetic model:   all species evolved kinetically; rho = sum q[sp] n[sp].
- * - Boltzmann model: only ions evolved kinetically; rho = sum q[sp] n[sp] - exp(phi).
+ * The species count (State::nspecies) and electron closure (State::electron_model) are runtime
+ * values; per-species m, q, T and velocity grids live in the species table (State::species).
+ * - Kinetic model:   all species evolved kinetically; rho = sum_sp q_sp n_sp.
+ * - Boltzmann model: only ions evolved kinetically; rho = sum_sp q_sp n_sp - exp(phi).
  */
 #include "linalg.hpp"
 #include "world.hpp"
@@ -41,8 +41,10 @@ class Vlasolver {
     PoissonSolver& poisson_solver;
     Writer<World>& writer;
 
-    static constexpr int N              = World::nspecies;
-    static constexpr ElectronModel EM   = World::electron_model;
+    // PFC scratch, sized like one species of f
+    Kokkos::View<double****> flux;     // limited high-order flux correction at cell interfaces
+    Kokkos::View<double****> flux_1st; // first-order fluxes at cell interfaces
+    Kokkos::View<double****> df;       // per-cell PFC update increment (computed before applying to f)
 
     // ---- ghost-cell reconstruction of the GCIB-PFC scheme (Section 3.1.2) ----
     // The least-squares fit of Eqs. (28)-(31) only depends on the geometry, so the ghost-cell value is a
@@ -64,6 +66,10 @@ class Vlasolver {
         : world(world),
           poisson_solver(poisson_solver),
           writer(writer) {
+        auto [nx, ny, nvx, nvy] = world.grid.ncells;
+        flux                    = Kokkos::View<double****>("flux", nx, ny, nvx, nvy);
+        flux_1st                = Kokkos::View<double****>("flux_1st", nx, ny, nvx, nvy);
+        df                      = Kokkos::View<double****>("df", nx, ny, nvx, nvy);
         build_ghost_reconstruction();
     }
 
@@ -76,7 +82,7 @@ class Vlasolver {
     void interpolate_eta(const EtaHost& eta_h, double x, double y, double& e, double& ex, double& ey) const {
         auto& grid              = world.grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
-        auto [dx, dy]           = grid.spacing(0, 0);
+        auto [dx, dy]           = grid.spacing();
         auto [x0, y0]           = grid.center(0, 0);
         double xi               = (x - x0) / dx;
         double yi               = (y - y0) / dy;
@@ -124,7 +130,7 @@ class Vlasolver {
      */
     template <typename EtaHost>
     void closest_point(const EtaHost& eta_h, double x, double y, double& xc, double& yc) const {
-        auto [dx, dy] = world.grid.spacing(0, 0);
+        auto [dx, dy] = world.grid.spacing();
         double h      = Kokkos::min(dx, dy);
         double e, ex, ey;
         xc = x;
@@ -188,7 +194,7 @@ class Vlasolver {
         auto& grid              = world.grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
-        auto [dx, dy]           = grid.spacing(0, 0);
+        auto [dx, dy]           = grid.spacing();
         double h                = Kokkos::min(dx, dy); // length scale of the local coordinates
         const int w             = ghost_half_width;
 
@@ -404,16 +410,18 @@ class Vlasolver {
         auto& f                 = world.f;
         auto& normal            = world.normal;
         auto& eta_field         = world.eta;
+        auto species            = world.species;
+        const int nsp           = world.nspecies;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
-        double dx               = grid.spacing(0, 0)[0]; // species doesn't matter here
-        double dy               = grid.spacing(0, 0)[1];
+        double dx               = grid.dx;
+        double dy               = grid.dy;
 
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({ngc, ngc, ngc, ngc}, {nx - ngc, ny - ngc, nvx - ngc, nvy - ngc}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
-                for (int sp = 0; sp < N; ++sp) {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, sp);
+                for (int sp = 0; sp < nsp; ++sp) {
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(sp));
 
                     // always extrapolate dist function from the interior of the immersed object
                     double eta = eta_field(i, j);
@@ -476,17 +484,19 @@ class Vlasolver {
         auto& f                 = world.f;
         auto& normal            = world.normal;
         auto& eta_field         = world.eta;
+        auto species            = world.species;
+        const int nsp           = world.nspecies;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
-        double dx               = grid.spacing(0, 0)[0]; // species doesn't matter here
-        double dy               = grid.spacing(0, 0)[1];
+        double dx               = grid.dx;
+        double dy               = grid.dy;
         // search region range from -offset_range to +offset_range
         const int offset_range = 5;
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({ngc, ngc, ngc, ngc}, {nx - ngc, ny - ngc, nvx - ngc, nvy - ngc}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
-                for (int sp = 0; sp < N; ++sp) {
-                    auto [x0, y0, vx, vy] = grid.center(i, j, iv, jv, sp);
+                for (int sp = 0; sp < nsp; ++sp) {
+                    auto [x0, y0, vx, vy] = grid.center(i, j, iv, jv, species(sp));
 
                     // always extrapolate dist function from the interior of the immersed object
                     double eta = eta_field(i, j);
@@ -526,7 +536,7 @@ class Vlasolver {
                                     continue;
 
                                 // only extrapolate using fluid cells
-                                auto [X, Y, VX, VY] = grid.center(I, J, iv, jv, sp);
+                                auto [X, Y, VX, VY] = grid.center(I, J, iv, jv, species(sp));
                                 double x            = X - x_b;
                                 double y            = Y - y_b;
                                 double z            = f(I, J, iv, jv, sp);
@@ -580,6 +590,8 @@ class Vlasolver {
     void extrapolate_distribution_3rd_order() const {
         auto& grid              = world.grid;
         auto& f                 = world.f;
+        auto species            = world.species;
+        const int nsp           = world.nspecies;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
         auto ghost_index        = this->ghost_index;
@@ -597,8 +609,8 @@ class Vlasolver {
                 int i  = ghost_index(g, 0);
                 int j  = ghost_index(g, 1);
                 int ns = ghost_nstencil(g);
-                for (int sp = 0; sp < N; ++sp) {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, sp);
+                for (int sp = 0; sp < nsp; ++sp) {
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(sp));
                     bool inflow         = vx * ghost_normal(g, 0) + vy * ghost_normal(g, 1) >= 0.0;
                     double value = 0.0, f_max = 0.0;
                     for (int k = 0; k < ns; ++k) {
@@ -620,7 +632,9 @@ class Vlasolver {
         auto& eta_field         = world.eta;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
-        auto& q                 = world.q;
+        auto species            = world.species;
+        const int nsp           = world.nspecies;
+        const bool boltzmann    = world.electron_model == ElectronModel::Boltzmann;
 
         Kokkos::deep_copy(n, 0.0);
         Kokkos::deep_copy(rho, 0.0);
@@ -630,22 +644,21 @@ class Vlasolver {
                 if (eta_field(i, j) < 0.0)
                     return;
 
-                for (int sp = 0; sp < N; ++sp) {
-                    auto [dx, dy, dvx, dvy] = grid.spacing(sp);
+                for (int sp = 0; sp < nsp; ++sp) {
+                    const SpeciesParams& p  = species(sp);
+                    auto [dx, dy, dvx, dvy] = grid.spacing(p);
                     double number_density   = 0.0;
                     for (int iv = ngc; iv < nvx - ngc; ++iv)
                         for (int jv = ngc; jv < nvy - ngc; ++jv)
                             number_density += f(i, j, iv, jv, sp) * dvx * dvy;
 
                     n(i, j, sp) = number_density;
-                    rho(i, j) += q[sp] * number_density;
+                    rho(i, j) += p.q * number_density;
                 }
 
                 // Boltzmann electrons: n_e = exp(phi), contributing -exp(phi) to the charge density
-                // NOTE: plain `if` (not `if constexpr`): nvcc forbids first-capturing a
-                // variable in a constexpr-if context inside an extended device lambda.
-                // EM is a compile-time constant, so the dead branch is pruned regardless.
-                if (EM == ElectronModel::Boltzmann)
+                // `boltzmann` is captured, so every thread takes the same branch.
+                if (boltzmann)
                     rho(i, j) -= Kokkos::exp(phi(i, j));
             });
     }
@@ -661,11 +674,10 @@ class Vlasolver {
         auto& f                 = world.f;
         auto& E                 = world.E;
         auto& eta_field         = world.eta;
-        auto& flux              = world.flux;
-        auto& flux_1st          = world.flux_1st;
-        auto& df                = world.df;
-        auto& m                 = world.m;
-        auto& q                 = world.q;
+        auto& flux              = this->flux;
+        auto& flux_1st          = this->flux_1st;
+        auto& df                = this->df;
+        const SpeciesParams p   = world.species_h(sp); // host copy, captured by value
 
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
@@ -677,12 +689,12 @@ class Vlasolver {
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({ngc - 1, ngc - 1, ngc - 1, ngc - 1}, {nx - ngc, ny - ngc, nvx - ngc, nvy - ngc}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
-                auto [x, y, vx, vy]       = grid.center(i, j, iv, jv, sp);
-                auto [dx, dy, dvx, dvy]   = grid.spacing(sp);
+                auto [x, y, vx, vy]       = grid.center(i, j, iv, jv, p);
+                auto [dx, dy, dvx, dvy]   = grid.spacing(p);
                 double advection_velocity = (axis == 0)   ? vx * dt / dx
                                             : (axis == 1) ? vy * dt / dy
-                                            : (axis == 2) ? q[sp] / m[sp] * E(i, j, 0) * dt / dvx
-                                                          : q[sp] / m[sp] * E(i, j, 1) * dt / dvy;
+                                            : (axis == 2) ? p.q / p.m * E(i, j, 0) * dt / dvx
+                                                          : p.q / p.m * E(i, j, 1) * dt / dvy;
                 double floor_velocity     = floor(advection_velocity);
                 int axis_idx              = (axis == 0) ? i : (axis == 1) ? j : (axis == 2) ? iv : jv;
                 int s                     = axis_idx - (int)floor_velocity;
@@ -877,8 +889,8 @@ class Vlasolver {
                 // meaningfully negative distribution in a fluid cell
                 if (eta > 0.0 && f(i, j, iv, jv, sp) < -1e-15 &&
                     Kokkos::atomic_compare_exchange(&report_claimed(), 0, 1) == 0) {
-                    auto [x, y, vx, vy]     = grid.center(i, j, iv, jv, sp);
-                    auto [dx, dy, dvx, dvy] = grid.spacing(sp);
+                    auto [x, y, vx, vy]     = grid.center(i, j, iv, jv, p);
+                    auto [dx, dy, dvx, dvy] = grid.spacing(p);
                     double f_old            = f(i, j, iv, jv, sp) - df(i, j, iv, jv);
                     Kokkos::printf("\nWarning: Negative distribution\n"
                                    "  sp = %d, axis = %d\n"
@@ -919,11 +931,10 @@ class Vlasolver {
         auto& grid              = world.grid;
         auto& f                 = world.f;
         auto& E                 = world.E;
-        auto& flux              = world.flux;     // limited high-order correction dF_{k+1/2} = theta_j (F^H - F^L)
-        auto& flux_1st          = world.flux_1st; // first-order flux F^L_{k+1/2}
-        auto& df                = world.df;
-        auto& m                 = world.m;
-        auto& q                 = world.q;
+        auto& flux              = this->flux;     // limited high-order correction dF_{k+1/2} = theta_j (F^H - F^L)
+        auto& flux_1st          = this->flux_1st; // first-order flux F^L_{k+1/2}
+        auto& df                = this->df;
+        const SpeciesParams p   = world.species_h(sp); // host copy, captured by value
         auto cell_type          = this->cell_type;
         auto ghost_id           = this->ghost_id;
         auto ghost_normal       = this->ghost_normal;
@@ -932,10 +943,10 @@ class Vlasolver {
         const bool spatial      = axis < 2;
 
         if (spatial && n_ghost > 0) {
-            auto o      = grid.origin[sp];
-            auto L      = grid.size[sp];
-            double vmax = max(abs(o[axis + 2]), abs(o[axis + 2] + L[axis + 2]));
-            if (vmax * dt / grid.spacing(sp)[axis] >= 1.0) {
+            double v0   = (axis == 0) ? p.vx0 : p.vy0;
+            double Lv   = (axis == 0) ? p.Lvx : p.Lvy;
+            double vmax = max(abs(v0), abs(v0 + Lv));
+            if (vmax * dt / grid.spacing(p)[axis] >= 1.0) {
                 static bool warned = false;
                 if (!warned)
                     Kokkos::printf("(VlasovSolver) WARNING: |v dt/dx| >= 1 along axis %d, the GCIB-PFC scheme "
@@ -962,12 +973,12 @@ class Vlasolver {
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({ngc - 1, ngc - 1, ngc - 1, ngc - 1}, {nx - ngc, ny - ngc, nvx - ngc, nvy - ngc}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
-                auto [x, y, vx, vy]     = grid.center(i, j, iv, jv, sp);
-                auto [dx, dy, dvx, dvy] = grid.spacing(sp);
+                auto [x, y, vx, vy]     = grid.center(i, j, iv, jv, p);
+                auto [dx, dy, dvx, dvy] = grid.spacing(p);
                 double adv              = (axis == 0)   ? vx * dt / dx
                                           : (axis == 1) ? vy * dt / dy
-                                          : (axis == 2) ? q[sp] / m[sp] * E(i, j, 0) * dt / dvx
-                                                        : q[sp] / m[sp] * E(i, j, 1) * dt / dvy;
+                                          : (axis == 2) ? p.q / p.m * E(i, j, 0) * dt / dvx
+                                                        : p.q / p.m * E(i, j, 1) * dt / dvy;
                 int k                   = (axis == 0) ? i : (axis == 1) ? j : (axis == 2) ? iv : jv;
                 int ext                 = f.extent_int(axis);
                 // f along the line, zero outside the array (vacuum)
@@ -1102,7 +1113,7 @@ class Vlasolver {
                 // integrity check: the update must stay in [0, f_inf] up to round-off
                 if (f(i, j, iv, jv, sp) < -1e-13 * f_inf &&
                     Kokkos::atomic_compare_exchange(&report_claimed(), 0, 1) == 0) {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, sp);
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, p);
                     double f_old        = f(i, j, iv, jv, sp) - df(i, j, iv, jv);
                     Kokkos::printf("\nWarning: Negative distribution\n"
                                    "  sp = %d, axis = %d\n"
@@ -1121,7 +1132,7 @@ class Vlasolver {
 
     void advance(double dt) {
         Kokkos::printf("(VlasovSolver) PFC update along space by dt/2\n");
-        for (int sp = 0; sp < N; ++sp) {
+        for (int sp = 0; sp < world.nspecies; ++sp) {
             pfc_update(dt / 2.0, 0, sp);
             pfc_update(dt / 2.0, 1, sp);
         }
@@ -1135,7 +1146,7 @@ class Vlasolver {
         poisson_solver.solve();
         poisson_solver.compute_electric_field();
         Kokkos::printf("(VlasovSolver) PFC update along velocity by dt\n");
-        for (int sp = 0; sp < N; ++sp) {
+        for (int sp = 0; sp < world.nspecies; ++sp) {
             pfc_update(dt, 2, sp);
             pfc_update(dt, 3, sp);
         }
@@ -1144,7 +1155,7 @@ class Vlasolver {
         Kokkos::printf("(VlasovSolver) IB Extrapolation\n");
         extrapolate_distribution_3rd_order();
         Kokkos::printf("(VlasovSolver) PFC update along space by dt/2\n");
-        for (int sp = 0; sp < N; ++sp) {
+        for (int sp = 0; sp < world.nspecies; ++sp) {
             pfc_update(dt / 2.0, 0, sp);
             pfc_update(dt / 2.0, 1, sp);
         }
@@ -1166,14 +1177,14 @@ class Vlasolver {
         poisson_solver.compute_electric_field();
         writer.write(0);
 
-        for (world.current_step = 1; world.current_step <= world.total_steps; ++world.current_step) {
-            Kokkos::printf("Step %zu:\n", world.current_step);
+        for (world.step = 1; world.step <= world.total_steps; ++world.step) {
+            Kokkos::printf("Step %zu:\n", world.step);
             advance(world.dt);
-            if (world.current_step % world.diag_steps == 0)
-                writer.write(world.current_step * world.dt);
+            if (world.step % world.diag_steps == 0)
+                writer.write(world.step * world.dt);
         }
-        world.current_step--;
-        if (world.current_step % world.diag_steps != 0)
+        world.step--;
+        if (world.step % world.diag_steps != 0)
             writer.write(world.total_time);
     };
 };

@@ -8,7 +8,7 @@
 #include <iostream>
 #include <string>
 
-struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
+struct ImmersedWorld : World<ImmersedWorld> {
     static constexpr double Y_WALL = 2.5;
 
     // all quantities are normalized by electron parameters. Species constants are
@@ -33,8 +33,8 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
     // time step guard
     double last_step = -1;
 
-    ImmersedWorld(Grid<2>& grid)
-        : World<ImmersedWorld, 2, ElectronModel::Kinetic>(grid) {
+    ImmersedWorld(Grid& grid)
+        : World<ImmersedWorld>(grid, 2, ElectronModel::Kinetic) {
         construct_surface();      // fill eta
         construct_permittivity(); // fill eps
         construct_normal_field(); // base method, reads eta
@@ -83,9 +83,9 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
                 // electron
                 {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, 0);
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(0));
                     if (eta(i, j) >= 0.0) {
-                        double v_ce = sqrt(2 * (phi(i, j) - phi_w) / m[0]);
+                        double v_ce = sqrt(2 * (phi(i, j) - phi_w) / species(0).m);
                         f(i, j, iv, jv, 0) =
                             (vy <= v_ce) ? exp(-(pow(vx, 2) + pow(vy, 2)) / (2.0 * pow(v_th_e, 2)) + phi(i, j)) /
                                                (2.0 * pi * pow(v_th_e, 2))
@@ -94,9 +94,9 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                 };
                 // ion
                 {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, 1);
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(1));
                     if (eta(i, j) >= 0.0) {
-                        double v_ci        = -sqrt(2 * Kokkos::abs(phi(i, j)) / m[1]); // ion cutoff velocity
+                        double v_ci        = -sqrt(2 * Kokkos::abs(phi(i, j)) / species(1).m); // ion cutoff velocity
                         f(i, j, iv, jv, 1) = (vy <= v_ci)
                                                  ? exp(-(pow(vx, 2) + pow(sqrt(pow(vy, 2) - pow(v_ci, 2)) - u0, 2)) /
                                                        (2.0 * pow(v_th_i, 2))) /
@@ -130,10 +130,10 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
             KOKKOS_CLASS_LAMBDA(const int i, const int j, const int iv, const int jv) {
                 // electron
                 {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, 0);
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(0));
                     double n1           = normal(i, j, 0);
                     double n2           = normal(i, j, 1);
-                    double v_ce         = sqrt(2 * (0.0 - phi_w) / m[0]); // electron cutoff velocity
+                    double v_ce         = sqrt(2 * (0.0 - phi_w) / species(0).m); // electron cutoff velocity
                     if (j < ngc && vy > 0.0) {
                         f(i, j, iv, jv, 0) = 0.0; // bottom domain boundary, zero-inflow
                     } else if (eta(i, j) < 0.0 && vx * n1 + vy * n2 > 0.0) {
@@ -151,7 +151,7 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                 };
                 // ion
                 {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, 1);
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(1));
                     double n1           = normal(i, j, 0);
                     double n2           = normal(i, j, 1);
                     double v_ci         = 0.0; // ion cutoff velocity, since phi(top) = 0
@@ -181,9 +181,9 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
 
     void potential_boundary_conditions() {
         // only update when time advances, since the BCs are time-dependent through sigma_w
-        if (current_step == last_step)
+        if (step == last_step)
             return;
-        last_step               = current_step;
+        last_step               = step;
         auto& grid              = this->grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
@@ -199,7 +199,7 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                     poisson_bc_map(i, j) = PoissonBCPair(PoissonBCType::None);
             });
 
-        auto [_dx_i, _dy_i, dvx_i, dvy_i] = grid.spacing(1);
+        auto [_dx_i, _dy_i, dvx_i, dvy_i] = grid.spacing(species_h(1));
         double flux                       = 0.0;
         Kokkos::parallel_reduce(
             Kokkos::MDRangePolicy({ngc, ngc, ngc, ngc}, {nx - ngc, ny - ngc, nvx - ngc, nvy - ngc}),
@@ -209,10 +209,10 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                     return;
 
                 for (int s = 0; s < 2; ++s) {
-                    auto [_xc, _yc, _vx, vy]  = grid.center(i, j, iv, jv, s);
-                    auto [_dx, _dy, dvx, dvy] = grid.spacing(s);
+                    auto [_xc, _yc, _vx, vy]  = grid.center(i, j, iv, jv, species(s));
+                    auto [_dx, _dy, dvx, dvy] = grid.spacing(species(s));
                     if (vy < 0.0)
-                        acc += q[s] * (-vy) * f(i, j, iv, jv, s) * dvx * dvy;
+                        acc += species(s).q * (-vy) * f(i, j, iv, jv, s) * dvx * dvy;
                 }
             },
             flux);
@@ -291,20 +291,20 @@ int main(int argc, char* argv[]) {
     double v_th_i = Kokkos::sqrt(Ti / mi); // ion thermal velocity, normalized to v_th_e
     double u0     = Kokkos::sqrt(Te / mi); // Bohm velocity, normalized to v_th_e
 
-    Grid<2> grid({nx_intr, ny_intr, nvx_intr, nvy_intr}, ngc);
-    grid.set_grid({x_min_e, y_min_e, vx_min_e, vy_min_e}, {Lx_e, Ly_e, Lvx_e, Lvy_e}, 0); // electrons
-    grid.set_grid({x_min_i, y_min_i, vx_min_i * v_th_i, vy_min_i * v_th_i},
-                  {Lx_i, Ly_i, Lvx_i * v_th_i, Lvy_i * v_th_i}, 1); // ions
-
+    // all species share one spatial grid
+    if (x_min_i != x_min_e || y_min_i != y_min_e || Lx_i != Lx_e || Ly_i != Ly_e) {
+        std::cout << "Electrons and ions must share the spatial grid (x_min, y_min, Lx, Ly)\n";
+        return 1;
+    }
+    Grid grid({nx_intr, ny_intr, nvx_intr, nvy_intr}, ngc, {x_min_e, y_min_e}, {Lx_e, Ly_e});
     ImmersedWorld world(grid);
+    world.set_species(0, "e", me, -1.0, Te, {vx_min_e, vy_min_e}, {Lvx_e, Lvy_e}); // electrons
+    world.set_species(1, "i", mi, 1.0, Ti, {vx_min_i * v_th_i, vy_min_i * v_th_i},
+                      {Lvx_i * v_th_i, Lvy_i * v_th_i}); // ions
     world.dt          = dt;                                  // time step size
     world.total_time  = total_time;                          // total simulation time
     world.total_steps = total_steps;                         // number of total_steps
     world.diag_steps  = diag_steps;                          // number of steps between diagnostics
-    world.m           = Kokkos::Array<double, 2>{me, mi};    // relative mass of electrons and ions
-    world.q           = Kokkos::Array<double, 2>{-1.0, 1.0}; // charge number of electrons and ions
-    world.T           = Kokkos::Array<double, 2>{Te, Ti};    // relative temperature of electrons and ions
-    world.species_names = {"e", "i"};                        // electron (sp0), ion (sp1)
     world.v_th_e      = v_th_e;
     world.v_th_i      = v_th_i;
     world.u0          = u0;

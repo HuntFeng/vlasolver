@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
+struct ImmersedWorld : World<ImmersedWorld> {
     static constexpr double PI = Kokkos::numbers::pi;
 
     // ---------------------------- geometry ----------------------------
@@ -61,8 +61,8 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
     // guard so the time-dependent jump condition is advanced once per step
     long long last_step = -1;
 
-    ImmersedWorld(Grid<2>& grid)
-        : World<ImmersedWorld, 2, ElectronModel::Kinetic>(grid) {
+    ImmersedWorld(Grid& grid)
+        : World<ImmersedWorld>(grid, 2, ElectronModel::Kinetic) {
         sigma = Kokkos::View<double*>("sigma", nbins);
         je    = Kokkos::View<double*>("je", nbins);
         ji    = Kokkos::View<double*>("ji", nbins);
@@ -70,7 +70,7 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
 
         auto [nx, ny, nvx, nvy] = grid.ncells;
         ni_bound                = Kokkos::View<double**>("ni_bound", nx, ny);
-        extra_fields["ni_bound"] = ni_bound;
+        diagnostics["ni_bound"] = ni_bound;
 
         construct_surface();      // fill eta
         construct_permittivity(); // fill eps
@@ -162,9 +162,9 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
         double A   = (sp == 0) ? A_e : A_i;
         double vr  = (x * vx + y * vy) / r;
         double vt  = (x * vy - y * vx) / r;
-        double E   = 0.5 * ms * (vx * vx + vy * vy) + q[sp] * phi_r;
+        double E   = 0.5 * ms * (vx * vx + vy * vy) + species(sp).q * phi_r;
         double z   = r / R_cyl;
-        double U_a = 0.5 * ms * vt * vt * z * z + q[sp] * oml_phi_d; // effective potential at r = a
+        double U_a = 0.5 * ms * vt * vt * z * z + species(sp).q * oml_phi_d; // effective potential at r = a
         bool allowed = E >= 0.0 && (vr < 0.0 || E < U_a);
         return allowed ? A * Kokkos::exp(-E / Ts) : 0.0;
     }
@@ -222,8 +222,8 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                 // density error where the cone is narrow (large r)
                 constexpr int ns = 4;
                 for (int sp = 0; sp < 2; ++sp) {
-                    auto [x, y, vx, vy]     = grid.center(i, j, iv, jv, sp);
-                    auto [dx, dy, dvx, dvy] = grid.spacing(sp);
+                    auto [x, y, vx, vy]     = grid.center(i, j, iv, jv, species(sp));
+                    auto [dx, dy, dvx, dvy] = grid.spacing(species(sp));
                     double avg              = 0.0;
                     for (int a = 0; a < ns; ++a)
                         for (int b = 0; b < ns; ++b)
@@ -248,7 +248,7 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                 double n1 = normal(i, j, 0);
                 double n2 = normal(i, j, 1);
                 for (int sp = 0; sp < 2; ++sp) {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, sp);
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(sp));
                     if (vx * n1 + vy * n2 > 0.0)
                         f(i, j, iv, jv, sp) = 0.0;
                 }
@@ -264,7 +264,7 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                 if (!(left || right || bottom || top))
                     return;
                 for (int sp = 0; sp < 2; ++sp) {
-                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, sp);
+                    auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(sp));
                     if (right || top) {
                         // reservoir injected on the inflow half of velocity space: the
                         // OML distribution at the ghost cell, consistent with the
@@ -308,11 +308,11 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
             Kokkos::MDRangePolicy({0, 0}, {nx, ny}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
                 double nb = 0.0;
                 if (i >= ngc && i < nx - ngc && j >= ngc && j < ny - ngc && eta(i, j) >= 0.0) {
-                    auto [dx, dy, dvx, dvy] = grid.spacing(1);
+                    auto [dx, dy, dvx, dvy] = grid.spacing(species(1));
                     for (int iv = ngc; iv < nvx - ngc; ++iv)
                         for (int jv = ngc; jv < nvy - ngc; ++jv) {
-                            auto [x, y, vx, vy] = grid.center(i, j, iv, jv, 1);
-                            if (0.5 * mi * (vx * vx + vy * vy) + q[1] * phi(i, j) < 0.0)
+                            auto [x, y, vx, vy] = grid.center(i, j, iv, jv, species(1));
+                            if (0.5 * mi * (vx * vx + vy * vy) + species(1).q * phi(i, j) < 0.0)
                                 nb += f(i, j, iv, jv, 1) * dvx * dvy;
                         }
                 }
@@ -343,8 +343,8 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
     void poisson_jump_conditions() {
         using Kokkos::max;
         // advance sigma once per time step (the solver may call this more than once)
-        bool advance_sigma = (long long)current_step != last_step;
-        last_step          = (long long)current_step;
+        bool advance_sigma = (long long)step != last_step;
+        last_step          = (long long)step;
 
         auto& grid              = this->grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
@@ -385,12 +385,12 @@ struct ImmersedWorld : World<ImmersedWorld, 2, ElectronModel::Kinetic> {
                     double flux[2] = {0.0, 0.0};
                     double to_wall = Kokkos::sqrt(x * x + y * y) / R_cyl;
                     for (int sp = 0; sp < 2; ++sp) {
-                        auto [dx, dy, dvx, dvy] = grid.spacing(sp);
+                        auto [dx, dy, dvx, dvy] = grid.spacing(species(sp));
                         for (int iv = ngc; iv < nvx - ngc; ++iv) {
                             for (int jv = ngc; jv < nvy - ngc; ++jv) {
-                                auto [_x, _y, vx, vy] = grid.center(i, j, iv, jv, sp);
+                                auto [_x, _y, vx, vy] = grid.center(i, j, iv, jv, species(sp));
                                 double v_dot_n        = vx * n1 + vy * n2;
-                                flux[sp] += q[sp] * (-v_dot_n) * f(i, j, iv, jv, sp) * dvx * dvy;
+                                flux[sp] += species(sp).q * (-v_dot_n) * f(i, j, iv, jv, sp) * dvx * dvy;
                             }
                         }
                         flux[sp] *= to_wall;
@@ -545,21 +545,21 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    Grid<2> grid({nx_intr, ny_intr, nvx_intr, nvy_intr}, ngc);
-    grid.set_grid({x_min_e, y_min_e, vx_min_e * v_th_e, vy_min_e * v_th_e},
-                  {Lx_e, Ly_e, Lvx_e * v_th_e, Lvy_e * v_th_e}, 0); // electrons
-    grid.set_grid({x_min_i, y_min_i, vx_min_i * v_th_i, vy_min_i * v_th_i},
-                  {Lx_i, Ly_i, Lvx_i * v_th_i, Lvy_i * v_th_i}, 1); // ions
-
+    // all species share one spatial grid
+    if (x_min_i != x_min_e || y_min_i != y_min_e || Lx_i != Lx_e || Ly_i != Ly_e) {
+        std::cout << "Electrons and ions must share the spatial grid (x_min, y_min, Lx, Ly)\n";
+        return 1;
+    }
+    Grid grid({nx_intr, ny_intr, nvx_intr, nvy_intr}, ngc, {x_min_e, y_min_e}, {Lx_e, Ly_e});
     ImmersedWorld world(grid);
+    world.set_species(0, "e", me, -1.0, Te, {vx_min_e * v_th_e, vy_min_e * v_th_e},
+                      {Lvx_e * v_th_e, Lvy_e * v_th_e}); // electrons
+    world.set_species(1, "i", mi, 1.0, Ti, {vx_min_i * v_th_i, vy_min_i * v_th_i},
+                      {Lvx_i * v_th_i, Lvy_i * v_th_i}); // ions
     world.dt            = dt;                                  // time step size
     world.total_time    = total_time;                          // total simulation time
     world.total_steps   = total_steps;                         // number of total_steps
     world.diag_steps    = diag_steps;                          // number of steps between diagnostics
-    world.m             = Kokkos::Array<double, 2>{me, mi};    // relative mass of electrons and ions
-    world.q             = Kokkos::Array<double, 2>{-1.0, 1.0}; // charge number of electrons and ions
-    world.T             = Kokkos::Array<double, 2>{Te, Ti};    // relative temperature of electrons and ions
-    world.species_names = {"e", "i"};                          // electron (sp0), ion (sp1)
     world.load_oml_profile(oml_profile);                       // also sets the initial surface charge
 
     PoissonSolver2ndOrder poisson_solver(world);

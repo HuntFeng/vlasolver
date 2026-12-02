@@ -9,7 +9,6 @@
  **/
 #pragma once
 #include "poisson.hpp"
-#include <Cuda/Kokkos_Cuda_Team.hpp>
 #include <Kokkos_Core.hpp>
 
 /**

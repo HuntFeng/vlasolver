@@ -1,6 +1,5 @@
-#include "vlasov.hpp"
+#include "legacy.hpp"
 #include "world.hpp"
-#include "writer.hpp"
 #include "grid.hpp"
 #include "poisson_1st_order.hpp"
 #include <INIReader.h>
@@ -291,12 +290,10 @@ int main(int argc, char* argv[]) {
     world.u0          = u0;
 
     PoissonSolver1stOrder poisson_solver(world, 1e-6);
-    Writer writer(world, output_folder, output_prefix, {"ni", "ne", "phi", "fi", "fe"});
-    Vlasolver vlasolver(world, poisson_solver, writer);
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();
-    vlasolver.solve();
+    legacy::run(world, poisson_solver, output_folder, output_prefix, {"ni", "ne", "phi", "fi", "fe"});
     double end_time = timer.seconds();
     Kokkos::printf("Total time taken: %f seconds\n", end_time - start_time);
 }

@@ -55,20 +55,20 @@ struct World : State {
     void poisson_jump_conditions() { static_cast<WorldType*>(this)->poisson_jump_conditions(); }
 
     /**
-     * Fill the entries of `diagnostics` from the current state. Called by the Writer before each
-     * output. Default: nothing to compute; a derived World shadows this to provide its diagnostics.
+     * Fill the entries of `diagnostics` from the current state. Called before each output
+     * (legacy::run() registers it as a Stage::Diagnostics hook). Default: nothing to compute; a derived World shadows this to provide its diagnostics.
      */
     void compute_diagnostics() {}
 
     /**
      * Initialize the particle distribution function.
-     * This function will be called by Vlasov solver
+     * This function will be called by legacy::run() as a hook
      */
     void initialize_distribution() { static_cast<WorldType*>(this)->initialize_distribution(); };
 
     /**
      * Boundary conditions for the particle distribution function.
-     * This function will be called by Vlasov solver
+     * This function will be called by legacy::run() as a hook
      */
     void particle_boundary_conditions() { static_cast<WorldType*>(this)->particle_boundary_conditions(); };
 

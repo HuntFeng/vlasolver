@@ -19,9 +19,9 @@
  * - Kinetic model:   all species evolved kinetically; rho = sum_sp q_sp n_sp.
  * - Boltzmann model: only ions evolved kinetically; rho = sum_sp q_sp n_sp - exp(phi).
  */
+#pragma once
 #include "linalg.hpp"
-#include "world.hpp"
-#include "writer.hpp"
+#include "state.hpp"
 #include <Kokkos_Core.hpp>
 #include <Kokkos_MinMax.hpp>
 #include <vector>
@@ -30,16 +30,18 @@
 enum IBCellType : int {
     IB_PLASMA = 0, // interior cell with eta >= 0, updated by the PFC scheme
     IB_GHOST  = 1, // object cell in the PFC stencil of a plasma cell, filled by extrapolate_distribution_3rd_order()
-    IB_OUTER  = 2, // outer ghost cell, filled by World::particle_boundary_conditions()
+    IB_OUTER  = 2, // outer ghost cell, filled by the Stage::ParticleBC hooks
     IB_OBJECT = 3, // object cell outside every PFC stencil, never read
 };
 
-template <typename World, typename PoissonSolver>
+/**
+ * Numerics engine of the Vlasov equation on a State: PFC sweeps, immersed-boundary ghost-cell
+ * reconstruction and charge density. It owns only solver scratch; the time loop and the order of
+ * operations live in Simulation::step().
+ */
 class Vlasolver {
   private:
-    World& world;
-    PoissonSolver& poisson_solver;
-    Writer<World>& writer;
+    State& state;
 
     // PFC scratch, sized like one species of f
     Kokkos::View<double****> flux;     // limited high-order flux correction at cell interfaces
@@ -62,15 +64,17 @@ class Vlasolver {
     Kokkos::View<double**> ghost_w_in;   // weights for inflow velocities, mu >= 0 (n_ghost, ghost_max_stencil)
 
   public:
-    Vlasolver(World& world, PoissonSolver& poisson_solver, Writer<World>& writer)
-        : world(world),
-          poisson_solver(poisson_solver),
-          writer(writer) {
-        auto [nx, ny, nvx, nvy] = world.grid.ncells;
+    /**
+     * Allocate the PFC scratch. The ghost-cell reconstruction depends on `eta`, so it is not built
+     * here: call build_ghost_reconstruction() once `eta` is final (Simulation::initialize() does).
+     * `state` must outlive the solver.
+     */
+    explicit Vlasolver(State& state)
+        : state(state) {
+        auto [nx, ny, nvx, nvy] = state.grid.ncells;
         flux                    = Kokkos::View<double****>("flux", nx, ny, nvx, nvy);
         flux_1st                = Kokkos::View<double****>("flux_1st", nx, ny, nvx, nvy);
         df                      = Kokkos::View<double****>("df", nx, ny, nvx, nvy);
-        build_ghost_reconstruction();
     }
 
   private:
@@ -80,7 +84,7 @@ class Vlasolver {
      */
     template <typename EtaHost>
     void interpolate_eta(const EtaHost& eta_h, double x, double y, double& e, double& ex, double& ey) const {
-        auto& grid              = world.grid;
+        auto& grid              = state.grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         auto [dx, dy]           = grid.spacing();
         auto [x0, y0]           = grid.center(0, 0);
@@ -130,7 +134,7 @@ class Vlasolver {
      */
     template <typename EtaHost>
     void closest_point(const EtaHost& eta_h, double x, double y, double& xc, double& yc) const {
-        auto [dx, dy] = world.grid.spacing();
+        auto [dx, dy] = state.grid.spacing();
         double h      = Kokkos::min(dx, dy);
         double e, ex, ey;
         xc = x;
@@ -170,6 +174,7 @@ class Vlasolver {
         return (e >= 0.0) ? d : -d;
     }
 
+  public:
     /**
      * Precompute the ghost cells and the weights of the ghost-cell reconstruction, Eqs. (26)-(31).
      *
@@ -191,14 +196,14 @@ class Vlasolver {
     void build_ghost_reconstruction() {
         using Kokkos::abs;
         using Kokkos::sqrt;
-        auto& grid              = world.grid;
+        auto& grid              = state.grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
         auto [dx, dy]           = grid.spacing();
         double h                = Kokkos::min(dx, dy); // length scale of the local coordinates
         const int w             = ghost_half_width;
 
-        auto eta_h       = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), world.eta);
+        auto eta_h       = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.eta);
         cell_type        = Kokkos::View<int**>("ib_cell_type", nx, ny);
         ghost_id         = Kokkos::View<int**>("ib_ghost_id", nx, ny);
         auto cell_type_h = Kokkos::create_mirror_view(cell_type);
@@ -374,6 +379,7 @@ class Vlasolver {
         Kokkos::printf("\n");
     }
 
+  private:
     /**
      * Zhang-Shu scaling limiter theta_j, Eqs. (24)-(25): the largest theta in [0, 1] such that
      * f_j + theta (p_j - f_j) stays within [0, f_inf] on the cell, where p_j is the PFC quadratic
@@ -406,12 +412,12 @@ class Vlasolver {
   public:
 
     void extrapolate_distribution_1st_order() const {
-        auto& grid              = world.grid;
-        auto& f                 = world.f;
-        auto& normal            = world.normal;
-        auto& eta_field         = world.eta;
-        auto species            = world.species;
-        const int nsp           = world.nspecies;
+        auto& grid              = state.grid;
+        auto& f                 = state.f;
+        auto& normal            = state.normal;
+        auto& eta_field         = state.eta;
+        auto species            = state.species;
+        const int nsp           = state.nspecies;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
         double dx               = grid.dx;
@@ -480,12 +486,12 @@ class Vlasolver {
     void extrapolate_distribution_2nd_order() const {
         using Kokkos::abs;
         using Kokkos::sqrt;
-        auto& grid              = world.grid;
-        auto& f                 = world.f;
-        auto& normal            = world.normal;
-        auto& eta_field         = world.eta;
-        auto species            = world.species;
-        const int nsp           = world.nspecies;
+        auto& grid              = state.grid;
+        auto& f                 = state.f;
+        auto& normal            = state.normal;
+        auto& eta_field         = state.eta;
+        auto species            = state.species;
+        const int nsp           = state.nspecies;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
         double dx               = grid.dx;
@@ -588,10 +594,10 @@ class Vlasolver {
      * The result is limited to [0, max_{S_G} f] so that the ghost cells obey the same bounds as the plasma.
      */
     void extrapolate_distribution_3rd_order() const {
-        auto& grid              = world.grid;
-        auto& f                 = world.f;
-        auto species            = world.species;
-        const int nsp           = world.nspecies;
+        auto& grid              = state.grid;
+        auto& f                 = state.f;
+        auto species            = state.species;
+        const int nsp           = state.nspecies;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
         auto ghost_index        = this->ghost_index;
@@ -624,17 +630,17 @@ class Vlasolver {
     }
 
     void compute_charge_density() const {
-        auto& phi               = world.phi;
-        auto& rho               = world.rho;
-        auto& f                 = world.f;
-        auto& n                 = world.n;
-        auto& grid              = world.grid;
-        auto& eta_field         = world.eta;
+        auto& phi               = state.phi;
+        auto& rho               = state.rho;
+        auto& f                 = state.f;
+        auto& n                 = state.n;
+        auto& grid              = state.grid;
+        auto& eta_field         = state.eta;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
-        auto species            = world.species;
-        const int nsp           = world.nspecies;
-        const bool boltzmann    = world.electron_model == ElectronModel::Boltzmann;
+        auto species            = state.species;
+        const int nsp           = state.nspecies;
+        const bool boltzmann    = state.electron_model == ElectronModel::Boltzmann;
 
         Kokkos::deep_copy(n, 0.0);
         Kokkos::deep_copy(rho, 0.0);
@@ -670,14 +676,14 @@ class Vlasolver {
         using Kokkos::min;
         using Kokkos::trunc;
 
-        auto& grid              = world.grid;
-        auto& f                 = world.f;
-        auto& E                 = world.E;
-        auto& eta_field         = world.eta;
+        auto& grid              = state.grid;
+        auto& f                 = state.f;
+        auto& E                 = state.E;
+        auto& eta_field         = state.eta;
         auto& flux              = this->flux;
         auto& flux_1st          = this->flux_1st;
         auto& df                = this->df;
-        const SpeciesParams p   = world.species_h(sp); // host copy, captured by value
+        const SpeciesParams p   = state.species_h(sp); // host copy, captured by value
 
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
@@ -928,13 +934,13 @@ class Vlasolver {
         using Kokkos::max;
         using Kokkos::min;
 
-        auto& grid              = world.grid;
-        auto& f                 = world.f;
-        auto& E                 = world.E;
+        auto& grid              = state.grid;
+        auto& f                 = state.f;
+        auto& E                 = state.E;
         auto& flux              = this->flux;     // limited high-order correction dF_{k+1/2} = theta_j (F^H - F^L)
         auto& flux_1st          = this->flux_1st; // first-order flux F^L_{k+1/2}
         auto& df                = this->df;
-        const SpeciesParams p   = world.species_h(sp); // host copy, captured by value
+        const SpeciesParams p   = state.species_h(sp); // host copy, captured by value
         auto cell_type          = this->cell_type;
         auto ghost_id           = this->ghost_id;
         auto ghost_normal       = this->ghost_normal;
@@ -1130,61 +1136,22 @@ class Vlasolver {
             });
     }
 
-    void advance(double dt) {
-        Kokkos::printf("(VlasovSolver) PFC update along space by dt/2\n");
-        for (int sp = 0; sp < world.nspecies; ++sp) {
-            pfc_update(dt / 2.0, 0, sp);
-            pfc_update(dt / 2.0, 1, sp);
+    /** PFC sweeps along x then y for every species, over a time `dt`. */
+    void space_update(double dt) const {
+        for (int sp = 0; sp < state.nspecies; ++sp) {
+            pfc_update(dt, 0, sp);
+            pfc_update(dt, 1, sp);
         }
-        Kokkos::printf("(VlasovSolver) Applying Particle BC\n");
-        world.particle_boundary_conditions();
-        Kokkos::printf("(VlasovSolver) IB Extrapolation\n");
-        extrapolate_distribution_3rd_order();
-        Kokkos::printf("(VlasovSolver) Computing charge density\n");
-        compute_charge_density();
-        Kokkos::printf("(VlasovSolver) Solving electric field\n");
-        poisson_solver.solve();
-        poisson_solver.compute_electric_field();
-        Kokkos::printf("(VlasovSolver) PFC update along velocity by dt\n");
-        for (int sp = 0; sp < world.nspecies; ++sp) {
+    }
+
+    /** PFC sweeps along vx then vy for every species, over a time `dt`, using the current E. */
+    void velocity_update(double dt) const {
+        for (int sp = 0; sp < state.nspecies; ++sp) {
             pfc_update(dt, 2, sp);
             pfc_update(dt, 3, sp);
         }
-        Kokkos::printf("(VlasovSolver) Applying Particle BC\n");
-        world.particle_boundary_conditions();
-        Kokkos::printf("(VlasovSolver) IB Extrapolation\n");
-        extrapolate_distribution_3rd_order();
-        Kokkos::printf("(VlasovSolver) PFC update along space by dt/2\n");
-        for (int sp = 0; sp < world.nspecies; ++sp) {
-            pfc_update(dt / 2.0, 0, sp);
-            pfc_update(dt / 2.0, 1, sp);
-        }
-        Kokkos::printf("(VlasovSolver) Applying Particle BC\n");
-        world.particle_boundary_conditions();
-        Kokkos::printf("(VlasovSolver) IB Extrapolation\n");
-        extrapolate_distribution_3rd_order();
-        Kokkos::printf("(VlasovSolver) Computing charge density\n");
-        compute_charge_density();
     }
 
-    void solve() {
-        Kokkos::printf("Step %zu:\n", 0);
-        world.initialize_distribution();
-        world.particle_boundary_conditions();
-        extrapolate_distribution_3rd_order();
-        compute_charge_density();
-        poisson_solver.solve();
-        poisson_solver.compute_electric_field();
-        writer.write(0);
-
-        for (world.step = 1; world.step <= world.total_steps; ++world.step) {
-            Kokkos::printf("Step %zu:\n", world.step);
-            advance(world.dt);
-            if (world.step % world.diag_steps == 0)
-                writer.write(world.step * world.dt);
-        }
-        world.step--;
-        if (world.step % world.diag_steps != 0)
-            writer.write(world.total_time);
-    };
+    /** Fill the immersed-boundary ghost cells from the plasma (needs build_ghost_reconstruction()). */
+    void extrapolate_ib() const { extrapolate_distribution_3rd_order(); }
 };

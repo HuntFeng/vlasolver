@@ -1,8 +1,7 @@
 #include "grid.hpp"
 #include "poisson_2nd_order.hpp"
-#include "vlasov.hpp"
+#include "legacy.hpp"
 #include "world.hpp"
-#include "writer.hpp"
 #include <INIReader.h>
 #include <Kokkos_Core.hpp>
 #include <iostream>
@@ -165,12 +164,10 @@ int main(int argc, char* argv[]) {
     world.diag_steps  = diag_steps;  // number of steps between diagnostics
 
     PoissonSolver2ndOrder poisson_solver(world, 1e-12);
-    Writer writer(world, output_folder, output_prefix, {"ni", "phi", "Ex", "Ey"});
-    Vlasolver vlasolver(world, poisson_solver, writer);
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();
-    vlasolver.solve();
+    legacy::run(world, poisson_solver, output_folder, output_prefix, {"ni", "phi", "Ex", "Ey"});
     double end_time = timer.seconds();
     Kokkos::printf("Total time taken: %f seconds\n", end_time - start_time);
 }

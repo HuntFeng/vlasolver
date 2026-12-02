@@ -1,8 +1,7 @@
 #include "grid.hpp"
 #include "poisson_2nd_order.hpp"
-#include "vlasov.hpp"
+#include "legacy.hpp"
 #include "world.hpp"
-#include "writer.hpp"
 #include <INIReader.h>
 #include <Kokkos_Core.hpp>
 #include <fstream>
@@ -529,7 +528,7 @@ int main(int argc, char* argv[]) {
     double v_th_i = Kokkos::sqrt(Ti / mi);
 
     // Resolution / stability report. The spatial CFL number is quoted for the
-    // half step actually used by the PFC sweeps in Vlasolver::advance().
+    // half step actually used by the PFC sweeps in Simulation::step().
     double dx     = Lx_e / nx_intr;
     double v_max  = Kokkos::max(Kokkos::abs(vx_min_e), Kokkos::abs(vx_min_e + Lvx_e));
     Kokkos::printf("Derived: dx = %f lambda_D, dv_e = %f v_th_e, dv_i = %f v_th_i\n", dx, Lvx_e / nvx_intr,
@@ -563,12 +562,10 @@ int main(int argc, char* argv[]) {
     world.load_oml_profile(oml_profile);                       // also sets the initial surface charge
 
     PoissonSolver2ndOrder poisson_solver(world);
-    Writer writer(world, output_folder, output_prefix, {"ni", "ne", "phi", "ni_bound"});
-    Vlasolver vlasolver(world, poisson_solver, writer);
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();
-    vlasolver.solve();
+    legacy::run(world, poisson_solver, output_folder, output_prefix, {"ni", "ne", "phi", "ni_bound"});
     double end_time = timer.seconds();
     Kokkos::printf("Total time taken: %f seconds\n", end_time - start_time);
 }

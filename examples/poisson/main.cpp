@@ -1,6 +1,7 @@
 #include "grid.hpp"
 #include "poisson_2nd_order.hpp"
 #include "world.hpp"
+#include "legacy.hpp"
 #include "writer.hpp"
 #include <Kokkos_Core.hpp>
 #include <cmath>
@@ -202,8 +203,9 @@ int main(int argc, char** argv) {
     }
     Kokkos::printf("n=%d  max_err_u=%.3e  max_err_du=%.3e\n", n, max_err_u, max_err_du);
 
-    Writer writer(world, "data/poisson", "poisson_" + std::to_string(n), {"phi", "Ex", "Ey"});
-    writer.write(0.0);
+    legacy::prepare_folder("data/poisson");
+    Writer::write(world, legacy::output_path("data/poisson", "poisson_" + std::to_string(n), world.step, world.total_steps),
+                  {"phi", "Ex", "Ey"});
 
     return 0;
 }

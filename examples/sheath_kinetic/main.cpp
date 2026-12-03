@@ -29,9 +29,6 @@ struct ImmersedWorld : World<ImmersedWorld> {
     // esimated by -(eps^+dphi/dy^+ - eps^-dphi/dy^-)
     double sigma_w = phi_w / shape_factor;
 
-    // time step guard
-    double last_step = -1;
-
     ImmersedWorld(Grid& grid)
         : World<ImmersedWorld>(grid, 2, ElectronModel::Kinetic) {
         construct_surface();      // fill eta
@@ -179,10 +176,6 @@ struct ImmersedWorld : World<ImmersedWorld> {
     };
 
     void potential_boundary_conditions() {
-        // only update when time advances, since the BCs are time-dependent through sigma_w
-        if (step == last_step)
-            return;
-        last_step               = step;
         auto& grid              = this->grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
@@ -197,8 +190,17 @@ struct ImmersedWorld : World<ImmersedWorld> {
                 else
                     poisson_bc_map(i, j) = PoissonBCPair(PoissonBCType::None);
             });
+    }
 
-        auto [_dx_i, _dy_i, dvx_i, dvy_i] = grid.spacing(species_h(1));
+    /**
+     * Add the wall-normal charge flux of the current f over one dt to sigma_w. Called once per
+     * field solve, after jump_b has been filled, so each solve sees the charge accumulated up to
+     * the previous one (the order the old solver used). Becomes the SurfaceCharge built-in (1.4).
+     */
+    void accumulate_surface_charge() {
+        auto& grid              = this->grid;
+        auto [nx, ny, nvx, nvy] = grid.ncells;
+        int ngc                 = grid.ngc;
         double flux                       = 0.0;
         Kokkos::parallel_reduce(
             Kokkos::MDRangePolicy({ngc, ngc, ngc, ngc}, {nx - ngc, ny - ngc, nvx - ngc, nvy - ngc}),
@@ -226,6 +228,7 @@ struct ImmersedWorld : World<ImmersedWorld> {
                 jump_a(i, j) = 0.0;      // no jump in the potential across the interface
                 jump_b(i, j) = -sigma_w; // jump in the normal derivative from accumulated surface charge
             });
+        accumulate_surface_charge();
     }
 };
 
@@ -308,7 +311,7 @@ int main(int argc, char* argv[]) {
     world.v_th_i      = v_th_i;
     world.u0          = u0;
 
-    PoissonSolver1stOrder poisson_solver(world, 1e-6, 1e5, 0.5); // set lower relaxation for convergence
+    auto poisson_solver = std::make_shared<PoissonSolver1stOrder>(1e-6, 1e5, 0.5); // set lower relaxation for convergence
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();

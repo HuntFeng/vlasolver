@@ -302,7 +302,7 @@ int main(int argc, char* argv[]) {
     world.v_th_i      = v_th_i;
     world.u0          = u0;
 
-    PoissonSolver1stOrder poisson_solver(world, 1e-6, 5e3, 1.5);
+    auto poisson_solver = std::make_shared<PoissonSolver1stOrder>(1e-6, 5e3, 1.5);
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();

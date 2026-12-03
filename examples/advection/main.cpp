@@ -1,5 +1,4 @@
 #include "grid.hpp"
-#include "poisson.hpp"
 #include "legacy.hpp"
 #include "world.hpp"
 #include <Kokkos_Core.hpp>
@@ -94,13 +93,6 @@ struct ImmersedWorld : World<ImmersedWorld> {
     }
 };
 
-class EmptyPoissonSolver : PoissonSolver<EmptyPoissonSolver> {
-  public:
-    EmptyPoissonSolver() {}
-    void solve() {}
-    void compute_electric_field() {}
-};
-
 int main(int argc, char* argv[]) {
     Kokkos::ScopeGuard guard(argc, argv);
 
@@ -142,11 +134,9 @@ int main(int argc, char* argv[]) {
     world.total_steps = total_steps; // number of total_steps
     world.diag_steps  = diag_steps;  // number of steps between diagnostics
 
-    EmptyPoissonSolver poisson_solver;
-
     Kokkos::Timer timer;
     double start_time = timer.seconds();
-    legacy::run(world, poisson_solver, "data/advection", "output_" + std::to_string(n), {"ni"});
+    legacy::run(world, nullptr, "data/advection", "output_" + std::to_string(n), {"ni"});
     double end_time = timer.seconds();
     Kokkos::printf("Total time taken: %f seconds\n", end_time - start_time);
 }

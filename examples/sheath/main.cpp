@@ -16,7 +16,6 @@ struct ImmersedWorld : World<ImmersedWorld> {
     static constexpr double Te = 1.0;        // electron temperature (normalization)
     static constexpr double Ti = 0.1;        // ion temperature, normalized to Te
 
-    double E_w    = 0.0;                                                             // wall electric field
     double phi_w  = -Kokkos::log(Kokkos::sqrt(mi / (2 * Kokkos::numbers::pi * me))); // wall potential
     double v_th_e = Kokkos::sqrt(Te / me);                                           // electron thermal velocity
     double v_th_i = Kokkos::sqrt(Ti / mi);                                           // ion thermal velocity
@@ -171,29 +170,16 @@ struct ImmersedWorld : World<ImmersedWorld> {
     }
 
     void potential_boundary_conditions() {
-        using Kokkos::abs;
-        using Kokkos::exp;
-        using Kokkos::log;
-        using Kokkos::pow;
-        using Kokkos::sqrt;
-        using Kokkos::numbers::pi;
         auto& grid              = this->grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
-        double dy               = grid.spacing()[1];
+        double phi_w            = this->phi_w;
 
-        // bottom boundary, floating potential
-        // electron flux to wall: Boltzmann approximation ne * v_th_e / sqrt(2π)
-        int nx_mid        = nx / 2;
-        auto phi_mid      = Kokkos::subview(phi, nx_mid, ngc);
-        auto phi_mid_host = Kokkos::create_mirror_view(phi_mid);
-        Kokkos::deep_copy(phi_mid_host, phi_mid);
-        double flux_e = exp(phi_mid_host()) * v_th_e / sqrt(2 * pi);
-
-        // ion flux: conserved from source (Bohm flux, n_0 * u0 ≈ u0)
-        double flux_i = u0;
-        E_w += (flux_i - flux_e) * dt;
-
+        // Bottom wall at the floating potential phi_w, where the Boltzmann electron flux
+        // exp(phi) * v_th_e / sqrt(2 pi) equals the Bohm ion flux u0. (Before 1.3 this was a
+        // Neumann BC whose slope was relaxed toward that balance inside every Gauss-Seidel
+        // iteration. It converged to the same phi_w, but on the first interior row instead of
+        // the ghost rows.)
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({0, 0}, {nx, ny}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
                 // need to make sure the left and right boundaries are periodic
@@ -203,7 +189,7 @@ struct ImmersedWorld : World<ImmersedWorld> {
                 else if (j >= ny - ngc)
                     poisson_bc_map(i, j) = PoissonBCPair(PoissonBCType::Dirichlet, 0.0);
                 else if (j < ngc)
-                    poisson_bc_map(i, j) = PoissonBCPair(PoissonBCType::Neumann, -E_w);
+                    poisson_bc_map(i, j) = PoissonBCPair(PoissonBCType::Dirichlet, phi_w);
                 else
                     poisson_bc_map(i, j) = PoissonBCPair(PoissonBCType::None);
             });
@@ -289,7 +275,7 @@ int main(int argc, char* argv[]) {
     world.v_th_i      = v_th_i;
     world.u0          = u0;
 
-    PoissonSolver1stOrder poisson_solver(world, 1e-6);
+    auto poisson_solver = std::make_shared<PoissonSolver1stOrder>(1e-6);
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();

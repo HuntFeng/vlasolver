@@ -57,9 +57,6 @@ struct ImmersedWorld : World<ImmersedWorld> {
     Kokkos::View<double*> ji;
     Kokkos::View<double*> cnt;
 
-    // guard so the time-dependent jump condition is advanced once per step
-    long long last_step = -1;
-
     ImmersedWorld(Grid& grid)
         : World<ImmersedWorld>(grid, 2, ElectronModel::Kinetic) {
         sigma = Kokkos::View<double*>("sigma", nbins);
@@ -341,120 +338,114 @@ struct ImmersedWorld : World<ImmersedWorld> {
 
     void poisson_jump_conditions() {
         using Kokkos::max;
-        // advance sigma once per time step (the solver may call this more than once)
-        bool advance_sigma = (long long)step != last_step;
-        last_step          = (long long)step;
-
         auto& grid              = this->grid;
         auto [nx, ny, nvx, nvy] = grid.ncells;
         int ngc                 = grid.ngc;
 
-        if (advance_sigma) {
-            Kokkos::deep_copy(je, 0.0);
-            Kokkos::deep_copy(ji, 0.0);
-            Kokkos::deep_copy(cnt, 0.0);
+        Kokkos::deep_copy(je, 0.0);
+        Kokkos::deep_copy(ji, 0.0);
+        Kokkos::deep_copy(cnt, 0.0);
 
-            // Collect the charge flux onto the surface from the first *fluid* cell
-            // layer only. Cells inside the object hold extrapolated values and
-            // cells far from the interface see the unperturbed distribution, so
-            // neither may contribute to sigma.
-            Kokkos::parallel_for(
-                Kokkos::MDRangePolicy({ngc, ngc}, {nx - ngc, ny - ngc}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
-                    if (eta(i, j) <= 0.0)
-                        return;
-                    bool at_surface = eta(i - 1, j) <= 0.0 || eta(i + 1, j) <= 0.0 || eta(i, j - 1) <= 0.0 ||
-                                      eta(i, j + 1) <= 0.0;
-                    if (!at_surface)
-                        return;
+        // Collect the charge flux onto the surface from the first *fluid* cell
+        // layer only. Cells inside the object hold extrapolated values and
+        // cells far from the interface see the unperturbed distribution, so
+        // neither may contribute to sigma.
+        Kokkos::parallel_for(
+            Kokkos::MDRangePolicy({ngc, ngc}, {nx - ngc, ny - ngc}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
+                if (eta(i, j) <= 0.0)
+                    return;
+                bool at_surface = eta(i - 1, j) <= 0.0 || eta(i + 1, j) <= 0.0 || eta(i, j - 1) <= 0.0 ||
+                                  eta(i, j + 1) <= 0.0;
+                if (!at_surface)
+                    return;
 
-                    auto [x, y] = grid.center(i, j);
-                    double n1   = normal(i, j, 0);
-                    double n2   = normal(i, j, 1);
+                auto [x, y] = grid.center(i, j);
+                double n1   = normal(i, j, 0);
+                double n2   = normal(i, j, 1);
 
-                    // Net charge flux towards the wall through this cell, both halves
-                    // of velocity space. The cell centre sits up to ~1.5 dx off the
-                    // surface, where part of the inward-moving particles are still
-                    // turned back before reaching it (repelled electrons, ions with
-                    // too much angular momentum); counting only n.v < 0 overestimates
-                    // the electron current relative to the ion current there and
-                    // shifts the floating potential. The net flux is what reaches the
-                    // wall: in steady state the radial current through a circle is
-                    // independent of r, so the flux density at r maps to the surface
-                    // by the factor r / R_cyl (cylinder geometry).
-                    double flux[2] = {0.0, 0.0};
-                    double to_wall = Kokkos::sqrt(x * x + y * y) / R_cyl;
-                    for (int sp = 0; sp < 2; ++sp) {
-                        auto [dx, dy, dvx, dvy] = grid.spacing(species(sp));
-                        for (int iv = ngc; iv < nvx - ngc; ++iv) {
-                            for (int jv = ngc; jv < nvy - ngc; ++jv) {
-                                auto [_x, _y, vx, vy] = grid.center(i, j, iv, jv, species(sp));
-                                double v_dot_n        = vx * n1 + vy * n2;
-                                flux[sp] += species(sp).q * (-v_dot_n) * f(i, j, iv, jv, sp) * dvx * dvy;
-                            }
+                // Net charge flux towards the wall through this cell, both halves
+                // of velocity space. The cell centre sits up to ~1.5 dx off the
+                // surface, where part of the inward-moving particles are still
+                // turned back before reaching it (repelled electrons, ions with
+                // too much angular momentum); counting only n.v < 0 overestimates
+                // the electron current relative to the ion current there and
+                // shifts the floating potential. The net flux is what reaches the
+                // wall: in steady state the radial current through a circle is
+                // independent of r, so the flux density at r maps to the surface
+                // by the factor r / R_cyl (cylinder geometry).
+                double flux[2] = {0.0, 0.0};
+                double to_wall = Kokkos::sqrt(x * x + y * y) / R_cyl;
+                for (int sp = 0; sp < 2; ++sp) {
+                    auto [dx, dy, dvx, dvy] = grid.spacing(species(sp));
+                    for (int iv = ngc; iv < nvx - ngc; ++iv) {
+                        for (int jv = ngc; jv < nvy - ngc; ++jv) {
+                            auto [_x, _y, vx, vy] = grid.center(i, j, iv, jv, species(sp));
+                            double v_dot_n        = vx * n1 + vy * n2;
+                            flux[sp] += species(sp).q * (-v_dot_n) * f(i, j, iv, jv, sp) * dvx * dvy;
                         }
-                        flux[sp] *= to_wall;
                     }
-
-                    int b = bin_of(x, y);
-                    Kokkos::atomic_add(&je(b), flux[0]);
-                    Kokkos::atomic_add(&ji(b), flux[1]);
-                    Kokkos::atomic_add(&cnt(b), 1.0);
-                });
-
-            // per-bin averages -> surface charge density increment (host side,
-            // nbins is tiny)
-            auto sigma_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), sigma);
-            auto je_h    = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), je);
-            auto ji_h    = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ji);
-            auto cnt_h   = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), cnt);
-            std::vector<int> filled;
-            for (int b = 0; b < nbins; ++b) {
-                if (cnt_h(b) == 0.0)
-                    continue;
-                je_h(b) /= cnt_h(b);
-                ji_h(b) /= cnt_h(b);
-                sigma_h(b) += (je_h(b) + ji_h(b)) * dt;
-                filled.push_back(b);
-            }
-            if (filled.empty())
-                Kokkos::abort("no surface cell in any sigma bin");
-
-            // A bin without any first-layer cell (the grid has only a handful of
-            // them per quarter) would otherwise keep its initial sigma forever.
-            // Interpolate it from the nearest filled bins; beyond the first/last
-            // filled bin hold the value, the even extension across the symmetry
-            // planes.
-            for (int b = 0; b < nbins; ++b) {
-                if (cnt_h(b) != 0.0)
-                    continue;
-                int lo = -1, hi = -1;
-                for (int k : filled) {
-                    if (k < b)
-                        lo = k;
-                    if (k > b && hi < 0)
-                        hi = k;
+                    flux[sp] *= to_wall;
                 }
-                if (lo < 0)
-                    sigma_h(b) = sigma_h(hi);
-                else if (hi < 0)
-                    sigma_h(b) = sigma_h(lo);
-                else
-                    sigma_h(b) = sigma_h(lo) + (sigma_h(hi) - sigma_h(lo)) * (b - lo) / double(hi - lo);
-            }
-            Kokkos::deep_copy(sigma, sigma_h);
 
-            // convergence monitor over the filled bins: steady state <=> J_e + J_i -> 0
-            // and sigma flat
-            double s_sum = 0.0, je_sum = 0.0, ji_sum = 0.0;
-            for (int b = 0; b < nbins; ++b)
-                s_sum += sigma_h(b) / nbins;
-            for (int b : filled) {
-                je_sum += je_h(b) / filled.size();
-                ji_sum += ji_h(b) / filled.size();
-            }
-            Kokkos::printf("(Surface) sigma = %.6e, J_e = %.6e, J_i = %.6e, J_net = %.6e, filled bins = %zu/%d\n",
-                           s_sum, je_sum, ji_sum, je_sum + ji_sum, filled.size(), nbins);
+                int b = bin_of(x, y);
+                Kokkos::atomic_add(&je(b), flux[0]);
+                Kokkos::atomic_add(&ji(b), flux[1]);
+                Kokkos::atomic_add(&cnt(b), 1.0);
+            });
+
+        // per-bin averages -> surface charge density increment (host side,
+        // nbins is tiny)
+        auto sigma_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), sigma);
+        auto je_h    = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), je);
+        auto ji_h    = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ji);
+        auto cnt_h   = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), cnt);
+        std::vector<int> filled;
+        for (int b = 0; b < nbins; ++b) {
+            if (cnt_h(b) == 0.0)
+                continue;
+            je_h(b) /= cnt_h(b);
+            ji_h(b) /= cnt_h(b);
+            sigma_h(b) += (je_h(b) + ji_h(b)) * dt;
+            filled.push_back(b);
         }
+        if (filled.empty())
+            Kokkos::abort("no surface cell in any sigma bin");
+
+        // A bin without any first-layer cell (the grid has only a handful of
+        // them per quarter) would otherwise keep its initial sigma forever.
+        // Interpolate it from the nearest filled bins; beyond the first/last
+        // filled bin hold the value, the even extension across the symmetry
+        // planes.
+        for (int b = 0; b < nbins; ++b) {
+            if (cnt_h(b) != 0.0)
+                continue;
+            int lo = -1, hi = -1;
+            for (int k : filled) {
+                if (k < b)
+                    lo = k;
+                if (k > b && hi < 0)
+                    hi = k;
+            }
+            if (lo < 0)
+                sigma_h(b) = sigma_h(hi);
+            else if (hi < 0)
+                sigma_h(b) = sigma_h(lo);
+            else
+                sigma_h(b) = sigma_h(lo) + (sigma_h(hi) - sigma_h(lo)) * (b - lo) / double(hi - lo);
+        }
+        Kokkos::deep_copy(sigma, sigma_h);
+
+        // convergence monitor over the filled bins: steady state <=> J_e + J_i -> 0
+        // and sigma flat
+        double s_sum = 0.0, je_sum = 0.0, ji_sum = 0.0;
+        for (int b = 0; b < nbins; ++b)
+            s_sum += sigma_h(b) / nbins;
+        for (int b : filled) {
+            je_sum += je_h(b) / filled.size();
+            ji_sum += ji_h(b) / filled.size();
+        }
+        Kokkos::printf("(Surface) sigma = %.6e, J_e = %.6e, J_i = %.6e, J_net = %.6e, filled bins = %zu/%d\n",
+                       s_sum, je_sum, ji_sum, je_sum + ji_sum, filled.size(), nbins);
 
         // [phi] = 0, [eps dphi/dn] = -sigma
         Kokkos::parallel_for(
@@ -561,7 +552,7 @@ int main(int argc, char* argv[]) {
     world.diag_steps    = diag_steps;                          // number of steps between diagnostics
     world.load_oml_profile(oml_profile);                       // also sets the initial surface charge
 
-    PoissonSolver2ndOrder poisson_solver(world);
+    auto poisson_solver = std::make_shared<PoissonSolver2ndOrder>();
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();

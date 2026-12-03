@@ -163,7 +163,7 @@ int main(int argc, char* argv[]) {
     world.total_steps = total_steps; // number of total_steps
     world.diag_steps  = diag_steps;  // number of steps between diagnostics
 
-    PoissonSolver2ndOrder poisson_solver(world, 1e-12);
+    auto poisson_solver = std::make_shared<PoissonSolver2ndOrder>(1e-12);
 
     Kokkos::Timer timer;
     double start_time = timer.seconds();

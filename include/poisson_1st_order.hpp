@@ -9,18 +9,23 @@
  **/
 #pragma once
 #include "poisson.hpp"
+#include "state.hpp"
 #include <Kokkos_Core.hpp>
+#include <memory>
 
 /**
- * PoissonSolver class implements the red-black Gauss-Seidel method to solve Poisson's equation
+ * Numerics of the 1st-order solver: red-black Gauss-Seidel for
  *
  *  laplacian phi = -rho
  *
+ * Non-polymorphic on purpose: the kernels use KOKKOS_CLASS_LAMBDA, which copies *this to the
+ * device, and that must not carry a vtable. Use it through PoissonSolver1stOrder below.
  **/
-template <typename World>
-class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
+class Poisson1stOrderImpl {
+  public:
+    State& state;
+
   private:
-    World& world;
     double tol;
     Kokkos::View<double**> phi_old;
     Kokkos::View<double**> eps; // physical permittivity at each cell, built from eps_p/eps_m
@@ -35,16 +40,16 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
      * For mixed boundary conditions, a lower value is needed or it won't converge
      * If using Gauss-Seidel as a smoother for multigrid method, omega needs to be <= 1.0 it does under-relaxation
      */
-    PoissonSolver1stOrder(World& world, double tol = 1e-6, int max_iter = 1e5, float omega = 1.9)
-        : world(world),
+    Poisson1stOrderImpl(State& state, double tol, int max_iter, double omega)
+        : state(state),
           tol(tol),
           max_iter(max_iter),
           omega(omega) {
-        int nx  = world.grid.ncells[0];
-        int ny  = world.grid.ncells[1];
+        int nx  = state.grid.ncells[0];
+        int ny  = state.grid.ncells[1];
         phi_old = Kokkos::View<double**>("phi_old", nx, ny);
         eps     = Kokkos::View<double**>("eps", nx, ny);
-        construct_permittivity(); // build eps from world.eps_p / world.eps_m
+        construct_permittivity(); // build eps from state.eps_p / state.eps_m
     }
 
     /**
@@ -54,10 +59,10 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
      */
     void construct_permittivity() {
         auto eps_local          = eps;
-        auto& eps_p             = world.eps_p;
-        auto& eps_m             = world.eps_m;
-        auto& eta               = world.eta;
-        auto [nx, ny, nvx, nvy] = world.grid.ncells;
+        auto& eps_p             = state.eps_p;
+        auto& eps_m             = state.eps_m;
+        auto& eta               = state.eta;
+        auto [nx, ny, nvx, nvy] = state.grid.ncells;
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({0, 0}, {nx, ny}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
                 eps_local(i, j) = (eta(i, j) > 0.0) ? eps_p(i, j) : eps_m(i, j);
@@ -81,9 +86,9 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
                           const Kokkos::View<double**>& b,
                           int is_update_red) {
         using Kokkos::abs;
-        auto& grid      = world.grid;
-        auto& normal    = world.normal;
-        auto& eta_field = world.eta;
+        auto& grid      = state.grid;
+        auto& normal    = state.normal;
+        auto& eta_field = state.eta;
         int ngc         = grid.ngc;
         int nx          = u.extent(0);
         int ny          = u.extent(1);
@@ -200,13 +205,13 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
     }
 
     void compute_electric_field() const {
-        auto& E         = world.E;
-        auto& phi       = world.phi;
-        auto& normal    = world.normal;
-        auto& grid      = world.grid;
-        auto& eta_field = world.eta;
+        auto& E         = state.E;
+        auto& phi       = state.phi;
+        auto& normal    = state.normal;
+        auto& grid      = state.grid;
+        auto& eta_field = state.eta;
         auto& eps       = this->eps;
-        auto& b         = world.jump_b;
+        auto& b         = state.jump_b;
         double dx       = grid.spacing()[0];
         double dy       = grid.spacing()[1];
         int nx          = grid.ncells[0];
@@ -286,13 +291,13 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
     }
 
     void apply_boundary_conditions() {
-        double dx           = world.grid.spacing()[0];
-        double dy           = world.grid.spacing()[1];
-        int nx              = world.grid.ncells[0];
-        int ny              = world.grid.ncells[1];
-        int ngc             = world.grid.ngc;
-        auto poisson_bc_map = world.poisson_bc_map;
-        auto& phi           = world.phi;
+        double dx           = state.grid.spacing()[0];
+        double dy           = state.grid.spacing()[1];
+        int nx              = state.grid.ncells[0];
+        int ny              = state.grid.ncells[1];
+        int ngc             = state.grid.ngc;
+        auto poisson_bc_map = state.poisson_bc_map;
+        auto& phi           = state.phi;
 
         // Pass 1: Dirichlet, Neumann and Symmetric. These only write their own cell (Dirichlet) or read
         // untouched interior cells (Neumann), so they are race-free within a single launch.
@@ -346,10 +351,10 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
      */
     double compute_error() {
         using Kokkos::abs;
-        auto& phi = world.phi;
-        int nx    = world.grid.ncells[0];
-        int ny    = world.grid.ncells[1];
-        int ngc   = world.grid.ngc;
+        auto& phi = state.phi;
+        int nx    = state.grid.ncells[0];
+        int ny    = state.grid.ncells[1];
+        int ngc   = state.grid.ngc;
         double err;
         Kokkos::Max<double> max_reducer(err);
         Kokkos::parallel_reduce(
@@ -365,24 +370,21 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
      * Iteratively solve the potential field until error is less than tolerance or iteration larger than max_iter.
      */
     void solve() {
-        // Fill the jump condition fields for this solve. This is a host method on World,
-        // so it can use any (possibly time-dependent) World state. The permittivity field
-        // `eps` is built once from world.eps_p / world.eps_m at solver construction.
-        world.poisson_jump_conditions();
-        auto& a   = world.jump_a;
-        auto& b   = world.jump_b;
-        auto& rho = world.rho;
+        // state.jump_a/jump_b and state.poisson_bc_map were filled by the Simulation before this
+        // solve. The permittivity field `eps` is built once from state.eps_p / state.eps_m in
+        // the constructor.
+        auto& a   = state.jump_a;
+        auto& b   = state.jump_b;
+        auto& rho = state.rho;
         Kokkos::View<double**> g("g", rho.extent(0), rho.extent(1));
 
         Kokkos::parallel_for(
             Kokkos::MDRangePolicy({0, 0}, {rho.extent(0), rho.extent(1)}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j) { g(i, j) = -rho(i, j); });
-        world.potential_boundary_conditions();
         apply_boundary_conditions();
         for (int iter = 0; iter < max_iter; ++iter) {
-            Kokkos::deep_copy(phi_old, world.phi);
-            gauss_seidel(world.phi, g, eps, a, b, 1);
-            world.potential_boundary_conditions();
+            Kokkos::deep_copy(phi_old, state.phi);
+            gauss_seidel(state.phi, g, eps, a, b, 1);
             apply_boundary_conditions(); // refresh Neumann/Periodic ghosts from updated interior
             double err = compute_error();
             if (iter % 1000 == 0 || iter == max_iter - 1) {
@@ -417,4 +419,34 @@ class PoissonSolver1stOrder : PoissonSolver<PoissonSolver1stOrder<World>> {
             red_black_update(u, g, eps, a, b, 1); // black update
         }
     }
+};
+
+/**
+ * 1st-order immersed-interface Poisson solver (red-black Gauss-Seidel with over-relaxation).
+ *
+ * `omega` is a float so the default keeps the historic value 1.9f (1.8999999761...); passing the
+ * double 1.9 instead shifts the stopping iteration of slowly converging cases such as `cylinder`.
+ */
+class PoissonSolver1stOrder : public PoissonSolverBase {
+  public:
+    explicit PoissonSolver1stOrder(double tol = 1e-6, int max_iter = 1e5, float omega = 1.9)
+        : tol_(tol),
+          max_iter_(max_iter),
+          omega_(omega) {}
+
+    void setup(State& s) override { impl_ = std::make_unique<Poisson1stOrderImpl>(s, tol_, max_iter_, omega_); }
+    void solve(State& s) override { impl(s).solve(); }
+    void compute_electric_field(State& s) override { impl(s).compute_electric_field(); }
+
+  private:
+    Poisson1stOrderImpl& impl(State& s) {
+        if (!impl_ || &impl_->state != &s)
+            Kokkos::abort("PoissonSolver1stOrder: call setup() with this State first");
+        return *impl_;
+    }
+
+    double tol_;
+    int max_iter_;
+    double omega_;
+    std::unique_ptr<Poisson1stOrderImpl> impl_;
 };

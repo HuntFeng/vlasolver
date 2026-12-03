@@ -14,6 +14,7 @@
 #include "grid.hpp"
 #include "linalg.hpp"
 #include "poisson.hpp"
+#include "state.hpp"
 #include <KokkosKernels_Handle.hpp>
 #include <KokkosSparse_CrsMatrix.hpp>
 #include <KokkosSparse_IOUtils.hpp>
@@ -24,6 +25,7 @@
 #include <KokkosSparse_par_ilut.hpp>
 #include <KokkosSparse_spiluk.hpp>
 #include <Kokkos_Core.hpp>
+#include <memory>
 
 enum Direction : size_t {
     R = 1 << 0, // 0001
@@ -51,8 +53,16 @@ struct InterCaseResult {
     int stencil_size;
 };
 
-template <typename World>
-class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
+/**
+ * Numerics of the 2nd-order solver (matrix assembly, par-ILUT preconditioner, GMRES).
+ *
+ * Non-polymorphic on purpose: the kernels use KOKKOS_CLASS_LAMBDA, which copies *this to the
+ * device, and that must not carry a vtable. Use it through PoissonSolver2ndOrder below.
+ */
+class Poisson2ndOrderImpl {
+  public:
+    State& state;
+
   private:
     // some types
     using EXSP         = Kokkos::DefaultExecutionSpace;
@@ -66,10 +76,9 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     std::shared_ptr<KernelHandle> kh = std::make_shared<KernelHandle>();
 
     // input params
-    World& world;
     // Value copy of the grid so cell geometry (center/spacing/ngc) is reachable
-    // from device kernels without dereferencing the host-resident `world`.
-    Grid grid = world.grid;
+    // from device kernels without dereferencing the host-resident `state`.
+    Grid grid = state.grid;
     double tol;
     int gmres_m;
     int max_restart;
@@ -81,10 +90,10 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     double ilut_fill_limit;
 
     // some useful params
-    const int nx    = world.grid.ncells[0];
-    const int ny    = world.grid.ncells[1];
-    const double dx = world.grid.spacing()[0];
-    const double dy = world.grid.spacing()[1];
+    const int nx    = state.grid.ncells[0];
+    const int ny    = state.grid.ncells[1];
+    const double dx = state.grid.spacing()[0];
+    const double dy = state.grid.spacing()[1];
 
     // diagonal scaling vector (D^{-1/2}) for preconditioner equilibration
     Kokkos::View<double*> D_inv_sqrt;
@@ -107,30 +116,30 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     // rhs encodes the source term, jumps, and boundary conditions (device)
     Kokkos::View<double*> rhs;
 
-    // jump conditions (device handles aliasing the world fields filled each solve)
-    Kokkos::View<double**> a = world.jump_a;
-    Kokkos::View<double**> b = world.jump_b;
+    // jump conditions (device handles aliasing the state fields filled each solve)
+    Kokkos::View<double**> a = state.jump_a;
+    Kokkos::View<double**> b = state.jump_b;
     Kokkos::View<double**> a_tau;
 
-    // normal (device handle aliasing world.normal, shape (nx, ny, 2):
+    // normal (device handle aliasing state.normal, shape (nx, ny, 2):
     // component 0 is n1, component 1 is n2)
-    Kokkos::View<double***> normal = world.normal;
+    Kokkos::View<double***> normal = state.normal;
 
-    // device handles aliasing world level-set and permittivity fields
-    Kokkos::View<double**> eta_field   = world.eta;
-    Kokkos::View<double**> eps_p_field = world.eps_p;
-    Kokkos::View<double**> eps_m_field = world.eps_m;
+    // device handles aliasing state level-set and permittivity fields
+    Kokkos::View<double**> eta_field   = state.eta;
+    Kokkos::View<double**> eps_p_field = state.eps_p;
+    Kokkos::View<double**> eps_m_field = state.eps_m;
 
   public:
-    PoissonSolver2ndOrder(World& world,
-                          double tol             = 1e-12,
-                          int gmres_m            = 100,
-                          int max_restart        = 30,
-                          bool verbose           = false,
-                          double ilut_drop_tol   = 1e-10,
-                          int ilut_max_iter      = 500,
-                          double ilut_fill_limit = 20.0)
-        : world(world),
+    Poisson2ndOrderImpl(State& state,
+                        double tol,
+                        int gmres_m,
+                        int max_restart,
+                        bool verbose,
+                        double ilut_drop_tol,
+                        int ilut_max_iter,
+                        double ilut_fill_limit)
+        : state(state),
           tol(tol),
           gmres_m(gmres_m),
           max_restart(max_restart),
@@ -141,7 +150,7 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
 
         // the 7x7 case3 stencil and the i+/-2 shifted-cell interpolations reach
         // three cells beyond the interior, so at least 3 ghost cells are required
-        if (world.grid.ngc < 3)
+        if (state.grid.ngc < 3)
             Kokkos::abort("PoissonSolver2ndOrder requires grid.ngc >= 3");
 
         // prepare fields (all device-resident)
@@ -167,7 +176,7 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     int index(int i, int j) const { return i * ny + j; }
 
     // Spatial center of cell (i,j) computed from the grid value-copy so it is
-    // callable on device (mirrors Grid::center without dereferencing `world`).
+    // callable on device (mirrors Grid::center without dereferencing `state`).
     KOKKOS_INLINE_FUNCTION
     Kokkos::Array<double, 2> center(int i, int j) const { return grid.center(i, j); }
 
@@ -1766,11 +1775,10 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     }
 
     void construct_fields() {
-        world.poisson_jump_conditions(); // fills world.jump_a/jump_b (a/b alias them)
         int ngc = grid.ngc;
 
         // tangential derivative of the jump condition a; reads the unit normal from
-        // world.normal (component 0 is n1, component 1 is n2)
+        // state.normal (component 0 is n1, component 1 is n2)
         Kokkos::parallel_for(
             "poisson2nd_a_tau", Kokkos::MDRangePolicy({ngc, ngc}, {nx - ngc, ny - ngc}),
             KOKKOS_CLASS_LAMBDA(const int i, const int j) {
@@ -1783,7 +1791,7 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     void construct_matrix() {
         Kokkos::deep_copy(rhs, 0.0);
         int ngc             = grid.ngc;
-        auto poisson_bc_map = world.poisson_bc_map; // device handle (do not deref world in-kernel)
+        auto poisson_bc_map = state.poisson_bc_map; // device handle (do not deref state in-kernel)
 
         // Pre-fill every COO slot with an inert (row=c, col=c, val=0) entry so that
         // cells which emit fewer than MAXNNZ entries leave well-formed padding.
@@ -1963,8 +1971,8 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
         // subtracted the M_inv_d contribution on cut cells. Here we add the source
         // term (-rho) on interior rows and (idempotently) re-set the BC rows. rhs
         // must NOT be re-zeroed.
-        auto rho            = world.rho;
-        auto poisson_bc_map = world.poisson_bc_map;
+        auto rho            = state.rho;
+        auto poisson_bc_map = state.poisson_bc_map;
         Kokkos::parallel_for(
             "poisson2nd_rhs", Kokkos::MDRangePolicy({0, 0}, {nx, ny}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
                 PoissonBCPair bc_map = poisson_bc_map(i, j);
@@ -1976,7 +1984,8 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     }
 
     void solve() {
-        world.potential_boundary_conditions();
+        // state.poisson_bc_map and state.jump_a/jump_b (aliased by a/b) were filled by the
+        // Simulation before this solve
         construct_fields();
         construct_matrix();
         construct_preconditioner();
@@ -2005,7 +2014,7 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
         }
 
         Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::MemoryTraits<Kokkos::Unmanaged>> u_2d(u.data(), nx, ny);
-        Kokkos::deep_copy(world.phi, u_2d);
+        Kokkos::deep_copy(state.phi, u_2d);
 
         auto gmres_handle      = kh->get_gmres_handle();
         const auto max_restart = gmres_handle->get_max_restart();
@@ -2021,8 +2030,8 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
     }
 
     void compute_electric_field() {
-        auto phi = world.phi;
-        auto E   = world.E;
+        auto phi = state.phi;
+        auto E   = state.E;
         int ngc  = grid.ngc;
 
         Kokkos::parallel_for(
@@ -2085,4 +2094,46 @@ class PoissonSolver2ndOrder : PoissonSolver<PoissonSolver2ndOrder<World>> {
                     (theta_b * theta_t * (theta_b + theta_t) * dy);
             });
     }
+};
+
+/** 2nd-order immersed-interface Poisson solver (GMRES with a par-ILUT preconditioner). */
+class PoissonSolver2ndOrder : public PoissonSolverBase {
+  public:
+    explicit PoissonSolver2ndOrder(double tol             = 1e-12,
+                                   int gmres_m            = 100,
+                                   int max_restart        = 30,
+                                   bool verbose           = false,
+                                   double ilut_drop_tol   = 1e-10,
+                                   int ilut_max_iter      = 500,
+                                   double ilut_fill_limit = 20.0)
+        : tol_(tol),
+          gmres_m_(gmres_m),
+          max_restart_(max_restart),
+          verbose_(verbose),
+          ilut_drop_tol_(ilut_drop_tol),
+          ilut_max_iter_(ilut_max_iter),
+          ilut_fill_limit_(ilut_fill_limit) {}
+
+    void setup(State& s) override {
+        impl_ = std::make_unique<Poisson2ndOrderImpl>(s, tol_, gmres_m_, max_restart_, verbose_, ilut_drop_tol_,
+                                                      ilut_max_iter_, ilut_fill_limit_);
+    }
+    void solve(State& s) override { impl(s).solve(); }
+    void compute_electric_field(State& s) override { impl(s).compute_electric_field(); }
+
+  private:
+    Poisson2ndOrderImpl& impl(State& s) {
+        if (!impl_ || &impl_->state != &s)
+            Kokkos::abort("PoissonSolver2ndOrder: call setup() with this State first");
+        return *impl_;
+    }
+
+    double tol_;
+    int gmres_m_;
+    int max_restart_;
+    bool verbose_;
+    double ilut_drop_tol_;
+    int ilut_max_iter_;
+    double ilut_fill_limit_;
+    std::unique_ptr<Poisson2ndOrderImpl> impl_;
 };

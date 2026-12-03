@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
 
     Grid grid(ncells_intr, ngc, {-1.0, -1.0}, {2.0, 2.0});
     ImmersedWorld world(grid);
-    PoissonSolver2ndOrder poisson_solver(world);
+    PoissonSolver2ndOrder poisson_solver;
 
     // Compute exact solution for error reporting
     auto& rho    = world.rho;
@@ -158,10 +158,15 @@ int main(int argc, char** argv) {
             }
         });
 
+    poisson_solver.setup(world); // allocates; the old constructor did this outside the timer
+
     Kokkos::Timer timer;
     double start_time = timer.seconds();
-    poisson_solver.solve();
-    poisson_solver.compute_electric_field();
+    // standalone solve, no Simulation: fill the BC map and jump conditions, then solve
+    world.potential_boundary_conditions();
+    world.poisson_jump_conditions();
+    poisson_solver.solve(world);
+    poisson_solver.compute_electric_field(world);
     double end_time = timer.seconds();
     Kokkos::printf("Total time taken: %f seconds\n", end_time - start_time);
 

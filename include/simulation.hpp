@@ -1,11 +1,11 @@
 #pragma once
 #include "hook.hpp"
+#include "poisson.hpp"
 #include "state.hpp"
 #include "vlasov.hpp"
 #include "writer.hpp"
 #include <Kokkos_Core.hpp>
 #include <cstddef>
-#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -17,7 +17,7 @@
  * The generic simulation: a State, the Vlasov numerics, a field solver and the hooks. This is the
  * single place where the order of operations (the Strang splitting) lives.
  *
- * Usage: construct, fill the State (eta, eps, f, species), register hooks and the field solver,
+ * Usage: construct, fill the State (eta, eps, f, species), register hooks and the Poisson solver,
  * then initialize() once, then step()/advance() and write() as often as needed.
  */
 class Simulation {
@@ -42,15 +42,16 @@ class Simulation {
     void add_hook(Stage stage, std::shared_ptr<Hook> hook) { hooks_[stage].push_back(std::move(hook)); }
 
     /**
-     * Set the field solver: given rho (and poisson_bc_map, jump_a/jump_b), compute phi and E.
-     * TEMPORARY until PoissonSolverBase exists (checklist 1.3). Without one, phi and E are left
-     * unchanged (e.g. a prescribed field).
+     * Set the Poisson solver: given rho, poisson_bc_map and jump_a/jump_b, it computes phi and E.
+     * Without one, phi and E are left unchanged (e.g. a prescribed field). Set it before
+     * initialize(), which calls its setup().
      */
-    void set_field_solver(std::function<void()> solver) { field_solver_ = std::move(solver); }
+    void set_poisson_solver(std::shared_ptr<PoissonSolverBase> solver) { poisson_ = std::move(solver); }
 
     /**
      * Run once after the State has been filled and the hooks registered: Setup hooks, normals and
-     * ghost-cell reconstruction from eta, particle BCs, charge density and the first field solve.
+     * ghost-cell reconstruction from eta, Poisson solver setup, particle BCs, charge density and the
+     * first field solve.
      * Leaves `step` and `time` unchanged.
      */
     void initialize() {
@@ -60,6 +61,8 @@ class Simulation {
         run(Stage::Setup);
         state_.update_normals();             // eta may have been set in Setup
         vlasov_.build_ghost_reconstruction(); // depends on eta, so must come after
+        if (poisson_)
+            poisson_->setup(state_);          // reads eta, the normals and eps_p/eps_m
         apply_particle_bc();
         vlasov_.compute_charge_density();
         solve_fields();
@@ -118,17 +121,20 @@ class Simulation {
         vlasov_.extrapolate_ib();
     }
 
+    /** PotentialBC and JumpConditions hooks run exactly once per solve, before the solver. */
     void solve_fields() {
         run(Stage::PotentialBC);
         run(Stage::JumpConditions);
-        if (field_solver_)
-            field_solver_();
+        if (poisson_) {
+            poisson_->solve(state_);
+            poisson_->compute_electric_field(state_);
+        }
     }
 
     std::unique_ptr<State> owned_; // set only when the Simulation owns its State
     State& state_;
     Vlasolver vlasov_;             // owns flux/flux_1st/df and the ghost-cell tables
-    std::function<void()> field_solver_;
+    std::shared_ptr<PoissonSolverBase> poisson_;
     std::map<Stage, std::vector<std::shared_ptr<Hook>>> hooks_;
     bool initialized_ = false;
 };

@@ -10,7 +10,7 @@
 #   apptainer exec .devcontainer/kokkos_openmp.sif cmake -B build-openmp -DVLASOLVER_BUILD_LEGACY_EXAMPLES=ON
 #   apptainer exec .devcontainer/kokkos_openmp.sif cmake --build build-openmp -j
 #   apptainer exec .devcontainer/kokkos_openmp.sif ctest --test-dir build-openmp --output-on-failure
-#   apptainer exec .devcontainer/kokkos_openmp.sif uv run pytest tests
+#   apptainer exec .devcontainer/kokkos_openmp.sif env CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF uv run --extra io pytest tests
 name: CI
 
 on:
@@ -40,6 +40,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
       UV_CACHE_DIR: .uv-cache
+      CMAKE_ARGS: -DVLASOLVER_FETCH_KOKKOS=OFF
       OMP_NUM_THREADS: 4 # GitHub's standard Linux runners have 4 cores
     steps:
       - uses: actions/checkout@v4
@@ -65,10 +66,22 @@ jobs:
           key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
           restore-keys: uv-${{ runner.os }}-
 
-      - name: Install Python dependencies
-        # --locked fails if uv.lock is out of date with pyproject.toml.
-        # Only the `test` group, not the notebook tools in `dev`.
-        run: uv sync --locked --no-dev --group test
+      - name: Import the base install outside the checkout
+        run: |
+          uv sync --locked --no-dev --group test
+          uv run --no-sync python -I - <<'PY'
+          import os
+          import tempfile
+          from importlib.util import find_spec
+
+          os.chdir(tempfile.gettempdir())
+          assert find_spec("h5py") is None
+          from vlasolver import _core
+          assert _core.backend == "OpenMP", _core.backend
+          PY
+
+      - name: Install HDF5 support for regression tests
+        run: uv sync --locked --no-dev --group test --extra io
 
       - name: Regression tests
         run: uv run --no-sync pytest tests -v --durations=10 --basetemp=pytest-tmp

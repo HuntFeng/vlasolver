@@ -204,17 +204,23 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
 ## Phase 2: Native builds and CI
 
 **2.1 Python build**
-- [ ] Switch to scikit-build-core and nanobind. Add `VLASOLVER_PYTHON` and `_core`.
-      Disable legacy targets by default for Python installs
-- [ ] Default to OpenMP. Add `VLASOLVER_FETCH_KOKKOS=ON` for pinned PIC builds of Kokkos
-      and KokkosKernels and `OFF` for external packages via `find_package` (plan Section 7)
-- [ ] Support `VLASOLVER_CUDA`, compatible compiler selection and explicit GPU architecture
-- [ ] Reuse editable builds with separate build directories per toolchain, backend and GPU target
-- [ ] Verify `uv sync` and import `vlasolver._core` outside the checkout without HighFive
-      or HDF5 development packages. Check runtime lookup of shared libraries
-
-- [ ] Move h5py to the `io` extra. Test a base install without h5py and enable
-      `--extra io` for the HDF5 regression job
+- [x] Switch to scikit-build-core and nanobind. Python installs enable `VLASOLVER_PYTHON`
+      and disable legacy examples and C++ tests by default. `_core.backend` queries the
+      linked solver without initializing Kokkos.
+- [x] Default Python builds to OpenMP. `VLASOLVER_FETCH_KOKKOS=ON` builds pinned PIC
+      Kokkos and KokkosKernels 4.7.04. Tested `OFF` with separate 4.5.01 package prefixes.
+- [x] Support `VLASOLVER_CUDA`, compiler selection and explicit GPU architecture.
+      Built and imported with CUDA 13.4, `nvcc_wrapper` and `Kokkos_ARCH_AMPERE80`.
+      GPU execution remains in 2.2.
+- [x] Separate editable build directories by wheel tag, build type, toolchain, backend
+      and GPU target. Verified incremental rebuild on import and a warm reinstall with
+      no recompilation.
+- [x] Verified `uv sync` and imported `vlasolver._core` outside the checkout without
+      HighFive or HDF5 development packages. The installed extension resolves its
+      adjacent `libvlasolver.so` via `$ORIGIN` with `LD_LIBRARY_PATH` unset.
+- [x] Move h5py to the `io` extra. CI checks the base import without h5py before
+      enabling `--extra io`. All three CTest tests and nine OpenMP regressions pass
+      with the unchanged Phase 1.7 references.
 
 **2.2 Native validation and container retirement**
 - [ ] Run GitHub Actions on Ubuntu. Cache the OpenMP dependency install by OS, architecture,

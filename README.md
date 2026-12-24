@@ -168,19 +168,44 @@ apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/star ./examples/star/in
 
 See `run.sh` for a complete example.
 
-## Python Post-Processing
+## Native Python build
 
-The included Python package provides visualization and analysis tools for simulation output.
+Use Python 3.14 and a C++20 compiler with OpenMP support. The first build downloads
+Kokkos and KokkosKernels 4.7.04 and compiles them with position-independent code.
+The Python build omits the legacy C++ examples and needs no HighFive, HDF5 or INIReader
+development packages.
 
 ```bash
-# Install with uv (recommended)
 uv sync
+uv run --no-sync python -c "from vlasolver import _core; print(_core.backend)"
 
-# Or with pip
-pip install -e .
+# Add h5py for plotting, checksums and the HDF5 regression tests
+uv sync --extra io
 ```
 
-Dependencies include `h5py`, `matplotlib`, `numpy`, `scipy`, and `sympy`. The package reads HDF5 output files and provides plotting and analysis utilities.
+For a regular installation use `pip install .` or `pip install ".[io]"`. The extension
+currently reports the compiled backend. Simulation drivers still use the C++ API.
+
+For CUDA, put a compatible CUDA toolkit on `PATH` and select one Kokkos GPU
+architecture. The bundled build selects `nvcc_wrapper` before compiler detection.
+Set `NVCC_WRAPPER_DEFAULT_COMPILER` to choose its host compiler.
+
+```bash
+# A100
+CMAKE_ARGS="-DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE80=ON" uv sync
+
+# Existing OpenMP packages, with PIC if static
+CMAKE_PREFIX_PATH=/path/to/prefix CMAKE_ARGS="-DVLASOLVER_FETCH_KOKKOS=OFF" uv sync
+```
+
+For separate installations set `Kokkos_ROOT` and `KokkosKernels_ROOT` in place of
+`CMAKE_PREFIX_PATH`. For external CUDA packages use their matching `CXX` and add
+the CUDA and architecture flags to `CMAKE_ARGS`.
+
+`uv sync` keeps build tools in the environment for automatic rebuilds on import.
+Editable builds under `build-python/` are separated by wheel tag, build type and
+native build settings. Keep the same environment variables for subsequent syncs
+or use `uv run --no-sync` to run the active build.
 
 ## Advanced
 

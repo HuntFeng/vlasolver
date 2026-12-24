@@ -6,14 +6,14 @@ Everything runs inside the CPU-only container (.devcontainer/kokkos_openmp.def):
     alias omp="apptainer exec .devcontainer/kokkos_openmp.sif"
     omp cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release
     omp cmake --build build-openmp -j
-    omp uv run pytest tests
+    omp env CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF uv run --extra io pytest tests
 
 Pass `tests` explicitly so the custom options (--build-dir, --runner, --rtol) register.
 Inside the container uv uses .venv-openmp, so the host's .venv is left alone.
 
 Regenerate references after a change that is *meant* to alter results:
 
-    omp uv run pytest tests --update-references
+    omp env CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF uv run --extra io pytest tests --update-references
 
 All nine toy cases match the OpenMP references on both OpenMP and CUDA at rtol=1e-8.
 The former cylinder and sheath_rough_wall differences came from ghosts reading unfinished

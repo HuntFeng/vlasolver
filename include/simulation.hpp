@@ -17,6 +17,9 @@
  */
 class Simulation {
   public:
+    /** Name of the compiled Kokkos execution space. Safe before initialization. */
+    static const char* backend();
+
     /** Owns a new zero-filled State. */
     Simulation(const Grid& grid, int nspecies, ElectronModel electron_model);
 

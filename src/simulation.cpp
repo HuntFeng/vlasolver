@@ -1,6 +1,8 @@
 #include "simulation.hpp"
 #include <utility>
 
+const char* Simulation::backend() { return Kokkos::DefaultExecutionSpace::name(); }
+
 Simulation::Simulation(const Grid& grid, int nspecies, ElectronModel electron_model)
     : owned_(std::make_unique<State>(grid, nspecies, electron_model)),
       state_(*owned_),

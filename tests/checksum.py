@@ -4,7 +4,7 @@ For every ``*.h5`` file in a directory and every dataset under ``VTKHDF/CellData
 records the sum, the sum of absolute values, the minimum and the maximum.
 
 Usage:
-    uv run python tests/checksum.py OUTPUT_DIR [-o checksums.json]
+    uv run --extra io python tests/checksum.py OUTPUT_DIR [-o checksums.json]
 """
 
 from __future__ import annotations

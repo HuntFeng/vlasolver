@@ -1,6 +1,10 @@
 #include "vlasov.hpp"
 #include "linalg.hpp"
 #include <Kokkos_MinMax.hpp>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 Vlasolver::Vlasolver(State& state)
@@ -11,7 +15,6 @@ Vlasolver::Vlasolver(State& state)
     df                      = Kokkos::View<double****>("df", nx, ny, nvx, nvy);
 }
 
-template <typename EtaHost>
 void Vlasolver::interpolate_eta(const EtaHost& eta_h, double x, double y, double& e, double& ex, double& ey) const {
     auto& grid              = state.grid;
     auto [nx, ny, nvx, nvy] = grid.ncells;
@@ -56,42 +59,160 @@ void Vlasolver::interpolate_eta(const EtaHost& eta_h, double x, double y, double
         }
 }
 
-template <typename EtaHost>
+namespace {
+// Cubic overshoot can create a false zero near a steep change in eta. Use
+// the interpolated sign only where the surrounding samples straddle zero.
+int sample_sign(const Grid& grid, const Kokkos::View<double**>::host_mirror_type& eta, double x, double y) {
+    auto [x0, y0] = grid.center(0, 0);
+    const int i = std::clamp(static_cast<int>(std::floor((x - x0) / grid.dx)), 0, eta.extent_int(0) - 2);
+    const int j = std::clamp(static_cast<int>(std::floor((y - y0) / grid.dy)), 0, eta.extent_int(1) - 2);
+    const auto values = {eta(i, j), eta(i + 1, j), eta(i, j + 1), eta(i + 1, j + 1)};
+    return std::min(values) > 0 ? 1 : std::max(values) < 0 ? -1 : 0;
+}
+} // namespace
+
 void Vlasolver::closest_point(const EtaHost& eta_h, double x, double y, double& xc, double& yc) const {
     auto [dx, dy] = state.grid.spacing();
     double h      = Kokkos::min(dx, dy);
     double e, ex, ey;
+    // The query lies in a ghost or one of its stencil cells. A sign change is
+    // at most two cells from the ghost. Guard against runaway Newton steps.
+    const double radius = (ghost_half_width + 3) * std::hypot(dx, dy);
+    auto nearby = [&] { return std::abs(xc - x) <= radius && std::abs(yc - y) <= radius; };
     xc = x;
     yc = y;
     for (int it = 0; it < 100; ++it) {
         interpolate_eta(eta_h, xc, yc, e, ex, ey);
         double g2 = ex * ex + ey * ey;
+        if (!(g2 > 0.0) || !std::isfinite(g2))
+            break;
         double p1 = e * ex / g2, p2 = e * ey / g2; // Newton step onto eta = 0
         xc -= p1;
         yc -= p2;
+        if (!nearby())
+            break;
         interpolate_eta(eta_h, xc, yc, e, ex, ey);
         double gn = Kokkos::sqrt(ex * ex + ey * ey);
+        if (!(gn > 0.0) || !std::isfinite(gn))
+            break;
         double n1 = ex / gn, n2 = ey / gn;
         double d1 = x - xc, d2 = y - yc;
         double dn = d1 * n1 + d2 * n2;
         double t1 = d1 - dn * n1, t2 = d2 - dn * n2; // tangential correction
         xc += t1;
         yc += t2;
-        if (Kokkos::sqrt(p1 * p1 + p2 * p2 + t1 * t1 + t2 * t2) < 1e-13 * h)
+        if (!nearby())
             break;
+        if (Kokkos::sqrt(p1 * p1 + p2 * p2 + t1 * t1 + t2 * t2) < 1e-13 * h) {
+            interpolate_eta(eta_h, xc, yc, e, ex, ey);
+            g2 = ex * ex + ey * ey;
+            if (!(g2 > 0.0) || !std::isfinite(g2))
+                break;
+            xc -= e * ex / g2;
+            yc -= e * ey / g2;
+            if (nearby() && sample_sign(state.grid, eta_h, xc, yc) == 0)
+                return;
+            break;
+        }
     }
-    interpolate_eta(eta_h, xc, yc, e, ex, ey);
-    xc -= e * ex / (ex * ex + ey * ey);
-    yc -= e * ey / (ex * ex + ey * ey);
+    closest_point_fallback(eta_h, x, y, xc, yc);
 }
 
-template <typename EtaHost>
+void Vlasolver::closest_point_fallback(const EtaHost& eta_h, double x, double y, double& xc, double& yc) const {
+    const auto& grid = state.grid;
+    auto [dx, dy] = grid.spacing();
+    auto [x0, y0] = grid.center(0, 0);
+    const double h = std::min(dx, dy);
+    const int i0 = std::lround((x - x0) / dx), j0 = std::lround((y - y0) / dy);
+    const int r = ghost_half_width + 2; // stencil to ghost, then ghost to plasma
+    const int imax = std::min(i0 + r, grid.ncells[0] - 1), jmax = std::min(j0 + r, grid.ncells[1] - 1);
+    double best = std::numeric_limits<double>::infinity();
+
+    // Start on the nearest sign-changing grid edge. Bisect the same cubic
+    // interpolant as the fast path, so even a failed refinement stays on Gamma.
+    auto crossing = [&](int i, int j, int di, int dj) {
+        const bool inside = eta_h(i, j) < 0.0;
+        if (inside == (eta_h(i + di, j + dj) < 0.0))
+            return;
+        auto [a, b] = grid.center(i, j);
+        if (std::hypot(a - x, b - y) > best + di * dx + dj * dy)
+            return;
+        double lo = 0.0, hi = 1.0;
+        for (int k = 0; k < 50; ++k) {
+            double t = (lo + hi) / 2;
+            double e, ex, ey;
+            interpolate_eta(eta_h, a + t * di * dx, b + t * dj * dy, e, ex, ey);
+            if ((e < 0.0) == inside)
+                lo = t;
+            else
+                hi = t;
+        }
+        double u = a + hi * di * dx, v = b + hi * dj * dy;
+        double dist = std::hypot(u - x, v - y);
+        if (dist < best) {
+            best = dist;
+            xc = u;
+            yc = v;
+        }
+    };
+    for (int i = std::max(0, i0 - r); i <= imax; ++i)
+        for (int j = std::max(0, j0 - r); j <= jmax; ++j) {
+            if (i < imax)
+                crossing(i, j, 1, 0);
+            if (j < jmax)
+                crossing(i, j, 0, 1);
+        }
+    if (!std::isfinite(best))
+        throw std::runtime_error("Ghost reconstruction: no local zero crossing of eta");
+
+    // Full tangential corrections can oscillate when the distance exceeds
+    // the radius of curvature. Require a fraction of the predicted decrease
+    // in squared distance (Armijo) to avoid bouncing across the minimum.
+    double step = h;
+    for (int it = 0; it < 100 && step > 1e-13 * h; ++it) {
+        double e, ex, ey;
+        interpolate_eta(eta_h, xc, yc, e, ex, ey);
+        const double gn = std::hypot(ex, ey);
+        if (!(gn > 0.0) || !std::isfinite(gn))
+            throw std::runtime_error("Ghost reconstruction: undefined interface normal");
+        const double tx = -ey / gn, ty = ex / gn;
+        const double tangent = (x - xc) * tx + (y - yc) * ty;
+        step = std::min(step, std::abs(tangent));
+        double u = xc + std::copysign(step, tangent) * tx;
+        double v = yc + std::copysign(step, tangent) * ty;
+        bool improved = false;
+        for (int k = 0; k < 10; ++k) {
+            interpolate_eta(eta_h, u, v, e, ex, ey);
+            const double norm = std::hypot(ex, ey);
+            if (!(norm > 0.0) || !std::isfinite(norm) || !(std::abs(e) <= h * norm))
+                break;
+            u -= (e / norm) * (ex / norm);
+            v -= (e / norm) * (ey / norm);
+            if (std::abs(e) <= 1e-13 * h * norm) {
+                double dist = std::hypot(u - x, v - y);
+                if (dist < best && (best - dist) * (best + dist) >= 0.5 * step * std::abs(tangent)) {
+                    best = dist;
+                    xc = u;
+                    yc = v;
+                    improved = true;
+                }
+                break;
+            }
+        }
+        step *= improved ? 2.0 : 0.5;
+    }
+}
+
 double Vlasolver::signed_distance(const EtaHost& eta_h, double x, double y) const {
-    double e, ex, ey, xc, yc;
-    interpolate_eta(eta_h, x, y, e, ex, ey);
+    double xc, yc;
     closest_point(eta_h, x, y, xc, yc);
-    double d = Kokkos::sqrt((x - xc) * (x - xc) + (y - yc) * (y - yc));
-    return (e >= 0.0) ? d : -d;
+    double d = std::hypot(x - xc, y - yc);
+    double sign = sample_sign(state.grid, eta_h, x, y);
+    if (sign == 0) {
+        double ex, ey;
+        interpolate_eta(eta_h, x, y, sign, ex, ey);
+    }
+    return sign >= 0.0 ? d : -d;
 }
 
 void Vlasolver::build_ghost_reconstruction() {
@@ -104,7 +225,7 @@ void Vlasolver::build_ghost_reconstruction() {
     double h                = Kokkos::min(dx, dy); // length scale of the local coordinates
     const int w             = ghost_half_width;
 
-    auto eta_h       = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.eta);
+    EtaHost eta_h    = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.eta);
     cell_type        = Kokkos::View<int**>("ib_cell_type", nx, ny);
     ghost_id         = Kokkos::View<int**>("ib_ghost_id", nx, ny);
     auto cell_type_h = Kokkos::create_mirror_view(cell_type);

@@ -16,9 +16,10 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
 **0.1 Make CPU builds work**
 - [x] Remove `#include <Cuda/Kokkos_Cuda_Team.hpp>` from `include/poisson_1st_order.hpp`
 - [x] Build every example with the Kokkos OpenMP (or Serial) backend locally
-- [x] Confirm the OpenMP results match the CUDA results within a loose tolerance
-      (6/8 agree to 1e-8; `sheath_rough_wall` ~4e-6, `cylinder` ~3e-3 because Gauss-Seidel stopping is
-      sensitive. `cylinder` on CUDA also varies ~1e-11 run to run: source not yet found)
+- [x] Confirm the OpenMP results match the CUDA results within a loose tolerance.
+      Originally 6/8 agreed to 1e-8. Differences were ~4e-6 for `sheath_rough_wall` and
+      ~3e-3 for `cylinder`, with ~1e-11 run-to-run variation on CUDA for `cylinder`.
+      See 1.7 for the investigation of the two backend differences.
 
 **0.2 Toy-size configs**
 - [x] Add an `input_ci.ini` to each example (e.g. `nx=8, ny=32, nvx=nvy=16`, 20 steps)
@@ -172,6 +173,34 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
       all saved fields matched the Phase 1.5 CUDA build exactly in a direct comparison.
       The existing CUDA image needed a local PIC rebuild of Kokkos and KokkosKernels.
 
+**1.7 OpenMP and CUDA numerical consistency**
+
+- [x] Order the writes in `Poisson1stOrderImpl::apply_boundary_conditions()`.
+      Restore Dirichlet values first, then fill the y faces, then the x faces and
+      corners. Neumann and periodic copies always see completed sources. Symmetric
+      ghosts reflect across each domain edge they lie beyond.
+- [x] Add `tests/cpp/test_numerics.cpp` to CTest. It checks all ghost layers and
+      corners where a fixed-potential object meets a zero-Neumann wall, plus
+      symmetric, mixed periodic/Neumann and doubly periodic cases. On the cylinder
+      grid, `phi(11,0)` now equals `phi(11,4)` at the wall potential of -66.666667
+      on both backends. The old OpenMP ghost was -66.607277 at step 0.
+- [x] Stabilize `Vlasolver::closest_point()`. If projection has not converged after 100 iterations,
+      bisect local sign-changing edges and refine the nearest crossing with damped
+      tangential steps. Reject spurious cubic zeros in regions with same-sign samples.
+      The test checks circle distances, the rough-wall distance that previously varied
+      from 2.553 to 3.862 (now 3.6746185087), and reconstruction weights after a
+      1.78e-15 perturbation to `eta`.
+- [x] Validate the saved fields before regenerating OpenMP references. At steps 0,
+      10 and 20 the largest absolute OpenMP/CUDA differences including ghosts were
+      5.91e-12 for `cylinder` and 3.20e-14 for `sheath_rough_wall`. Repeated CUDA
+      `cylinder` fields matched exactly. One and four OpenMP threads produced
+      identical fields for both cases. The distance fix also changed `advection`
+      and `sheath_oml`. Across the two circular toy geometries, all 8,334 quadrature
+      distances matched the analytic values within 1.4e-15. Updated only these four
+      references.
+- [x] Update `tests/test_regression.py`. All three CTest tests and all nine toy
+      regressions pass on both OpenMP and CUDA at the existing checksum `rtol=1e-8`.
+
 ## Phase 2: Native builds and CI
 
 **2.1 Python build**
@@ -192,8 +221,8 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
       compiler version, dependency revisions and build flags. Test cold and warm builds
 - [ ] Build and import the Python module in CI. Install legacy dependencies separately
       for regression tests and keep all nine cases running throughout the port
-- [ ] Verify native OpenMP passes all nine cases and native CUDA matches the Phase 1.3
-      baseline, including the two documented differences
+- [ ] Verify native OpenMP and CUDA both pass all nine cases against the Phase 1.7
+      references at `rtol=1e-8`
 - [ ] Verify an external Kokkos install with HPC modules, import the extension and run
       a smoke case on a compute node
 - [ ] After those checks pass, retire the image workflow, container recipes and Apptainer

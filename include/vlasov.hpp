@@ -69,26 +69,28 @@ class Vlasolver {
     explicit Vlasolver(State& state);
 
   private:
+    friend struct GhostReconstructionTest;
+    using EtaHost = Kokkos::View<double**>::host_mirror_type;
+
     /**
      * Interpolate the level set eta and its gradient at an arbitrary point (x, y) with tensor-product
      * cubic Lagrange interpolation of the cell-centre values. Host only.
      */
-    template <typename EtaHost>
     void interpolate_eta(const EtaHost& eta_h, double x, double y, double& e, double& ex, double& ey) const;
 
     /**
      * Closest point (xc, yc) on Gamma (eta = 0) to the point (x, y): project onto eta = 0 along the gradient
      * (Newton step), then remove the tangential component of (x, y) - (xc, yc), until convergence.
-     * Uses only the zero level set of eta, so it works for any level-set function. Host only.
+     * If the iteration fails, restart from a bracketed interface crossing near the stencil. Host only.
      */
-    template <typename EtaHost>
     void closest_point(const EtaHost& eta_h, double x, double y, double& xc, double& yc) const;
+
+    void closest_point_fallback(const EtaHost& eta_h, double x, double y, double& xc, double& yc) const;
 
     /**
      * Signed distance from (x, y) to Gamma: positive in the plasma (eta > 0), negative in the object.
      * Host only.
      */
-    template <typename EtaHost>
     double signed_distance(const EtaHost& eta_h, double x, double y) const;
 
   public:

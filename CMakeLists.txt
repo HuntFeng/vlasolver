@@ -52,6 +52,10 @@ if(BUILD_TESTING)
     target_link_libraries(test_hooks PRIVATE vlasolver)
     add_test(NAME hooks COMMAND test_hooks)
 
+    add_executable(test_numerics tests/cpp/test_numerics.cpp)
+    target_link_libraries(test_numerics PRIVATE vlasolver)
+    add_test(NAME numerics COMMAND test_numerics)
+
     if(VLASOLVER_BUILD_LEGACY_EXAMPLES)
         add_executable(test_legacy_output tests/cpp/test_legacy_output.cpp)
         target_link_libraries(test_legacy_output PRIVATE vlasolver_legacy HighFive)

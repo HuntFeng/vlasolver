@@ -15,11 +15,13 @@ Regenerate references after a change that is *meant* to alter results:
 
     omp uv run pytest tests --update-references
 
-References come from the OpenMP build and are independent of OMP_NUM_THREADS. Against a CUDA
-build (--build-dir build-cuda, runner with --nv) six cases agree to 1e-8, but `sheath_rough_wall`
-(~4e-6) and `cylinder` (~3e-3 in max Ex) do not: the 1st-order Gauss-Seidel solver stops on
-max|dphi| < 1e-6, and in these slowly converging cases tiny arithmetic differences shift the
-stopping iteration. Do not use CUDA output as the reference for this suite.
+All nine toy cases match the OpenMP references on both OpenMP and CUDA at rtol=1e-8.
+The former cylinder and sheath_rough_wall differences came from ghosts reading unfinished
+potential values and from nonconverged closest-point iterations in ghost reconstruction.
+Phase 1.7 checked all saved cells including ghosts at steps 0, 10 and 20. The maximum
+absolute differences were 5.91e-12 for cylinder and 3.20e-14 for sheath_rough_wall.
+A second CUDA cylinder run reproduced every saved field exactly. The distance correction
+also changed advection and sheath_oml, whose circular interfaces were checked analytically.
 """
 
 from __future__ import annotations

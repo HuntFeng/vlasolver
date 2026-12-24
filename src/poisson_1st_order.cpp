@@ -280,59 +280,58 @@ class Poisson1stOrderImpl {
             });
     }
 
-    void apply_boundary_conditions() {
-        double dx           = state.grid.spacing()[0];
-        double dy           = state.grid.spacing()[1];
-        int nx              = state.grid.ncells[0];
-        int ny              = state.grid.ncells[1];
-        int ngc             = state.grid.ngc;
-        auto poisson_bc_map = state.poisson_bc_map;
-        auto& phi           = state.phi;
+    // Interior image of a ghost, including repeated reflections on narrow grids.
+    KOKKOS_INLINE_FUNCTION
+    static int reflected(int i, int g, int n) {
+        int k = ((i - g) % (2 * n) + 2 * n) % (2 * n);
+        return g + (k < n ? k : 2 * n - 1 - k);
+    }
 
-        // Pass 1: Dirichlet, Neumann and Symmetric. These only write their own cell (Dirichlet) or read
-        // untouched interior cells (Neumann), so they are race-free within a single launch.
+    void apply_boundary_conditions() {
+        const int g = state.grid.ngc;
+        const int nx = state.grid.ncells_interior[0], ny = state.grid.ncells_interior[1];
+        auto [dx, dy] = state.grid.spacing();
+        auto map = state.poisson_bc_map;
+        auto phi = state.phi;
+
+        // Gauss-Seidel also updates object cells. Restore them before any ghost reads its source.
         Kokkos::parallel_for(
-            Kokkos::MDRangePolicy({0, 0}, {nx, ny}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
-                const PoissonBCPair bc_map = poisson_bc_map(i, j);
-                if (bc_map.type == PoissonBCType::Dirichlet) {
-                    phi(i, j) = bc_map.val;
-                } else if (bc_map.type == PoissonBCType::Neumann) {
-                    if (i < ngc)
-                        phi(i, j) = phi(ngc + 1, j) - (ngc + 1 - i) * dx * bc_map.val;
-                    else if (i >= nx - ngc)
-                        phi(i, j) = phi(nx - ngc - 2, j) + (i - (nx - ngc - 2)) * dx * bc_map.val;
-                    else if (j < ngc)
-                        phi(i, j) = phi(i, ngc + 1) - (ngc + 1 - j) * dy * bc_map.val;
-                    else if (j >= ny - ngc)
-                        phi(i, j) = phi(i, ny - ngc - 2) + (j - (ny - ngc - 2)) * dy * bc_map.val;
-                } else if (bc_map.type == PoissonBCType::Symmetric) {
-                    // even reflection about the domain edge(s); the image is always an interior cell
-                    int mi    = (i < ngc) ? 2 * ngc - 1 - i : (i >= nx - ngc) ? 2 * (nx - ngc) - 1 - i : i;
-                    int mj    = (j < ngc) ? 2 * ngc - 1 - j : (j >= ny - ngc) ? 2 * (ny - ngc) - 1 - j : j;
-                    phi(i, j) = phi(mi, mj);
+            "Poisson Dirichlet", Kokkos::MDRangePolicy({0, 0}, {nx + 2 * g, ny + 2 * g}),
+            KOKKOS_LAMBDA(int i, int j) {
+                if (map(i, j).type == Dirichlet)
+                    phi(i, j) = map(i, j).val;
+            });
+
+        // The BC map gives x precedence at corners. Finish the y faces first so that
+        // x extrapolation and periodic copies can read them, even for two periodic axes.
+        Kokkos::parallel_for(
+            "Poisson y faces", Kokkos::MDRangePolicy({g, 0}, {g + nx, 2 * g}),
+            KOKKOS_LAMBDA(int i, int k) {
+                const int j = k < g ? k : k + ny;
+                const auto bc = map(i, j);
+                if (bc.type == Neumann) {
+                    const int src = ny == 1 ? g : (k < g ? g + 1 : g + ny - 2);
+                    phi(i, j) = phi(i, src) + (j - src) * dy * bc.val;
+                } else if (bc.type == Symmetric) {
+                    phi(i, j) = phi(i, reflected(j, g, ny));
+                } else if (bc.type == Periodic) {
+                    phi(i, j) = phi(i, g + (k + ny - g % ny) % ny);
                 }
             });
 
-        // Pass 2: Periodic. A periodic ghost copies from another (possibly boundary) cell, so it
-        // must run AFTER pass 1 has finalized those source cells. A separate launch provides that
-        // ordering; fusing it with pass 1 is a read-after-write race on the copied cells.
-        // NOTE: a single PoissonBCType per cell + this else-if means a corner ghost is wrapped in
-        // only one direction. That is correct when the other direction is non-periodic (e.g. the
-        // sheath_oml x-periodic / y-Dirichlet case), but is insufficient for a doubly-periodic
-        // domain, where corners would need both an x- and a y-wrap.
         Kokkos::parallel_for(
-            Kokkos::MDRangePolicy({0, 0}, {nx, ny}), KOKKOS_CLASS_LAMBDA(const int i, const int j) {
-                const PoissonBCPair bc_map = poisson_bc_map(i, j);
-                if (bc_map.type != PoissonBCType::Periodic)
-                    return;
-                if (i < ngc)
-                    phi(i, j) = phi(i + (nx - 2 * ngc), j);
-                else if (i >= nx - ngc)
-                    phi(i, j) = phi(i - (nx - 2 * ngc), j);
-                else if (j < ngc)
-                    phi(i, j) = phi(i, j + (ny - 2 * ngc));
-                else if (j >= ny - ngc)
-                    phi(i, j) = phi(i, j - (ny - 2 * ngc));
+            "Poisson x faces and corners", Kokkos::MDRangePolicy({0, 0}, {2 * g, ny + 2 * g}),
+            KOKKOS_LAMBDA(int k, int j) {
+                const int i = k < g ? k : k + nx;
+                const auto bc = map(i, j);
+                if (bc.type == Neumann) {
+                    const int src = nx == 1 ? g : (k < g ? g + 1 : g + nx - 2);
+                    phi(i, j) = phi(src, j) + (i - src) * dx * bc.val;
+                } else if (bc.type == Symmetric) {
+                    phi(i, j) = phi(reflected(i, g, nx), reflected(j, g, ny));
+                } else if (bc.type == Periodic) {
+                    phi(i, j) = phi(g + (k + nx - g % nx) % nx, j);
+                }
             });
     }
 

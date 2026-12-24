@@ -3,7 +3,6 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <utility>
 
 /**
  * Points in the simulation where hooks run. Each stage runs once per occurrence; there is no
@@ -16,7 +15,7 @@ enum class Stage {
     JumpConditions, // once before each field solve: fill state.jump_a / jump_b
     StepBegin,      // once at the start of Simulation::step(), after `step` is incremented
     StepEnd,        // once at the end of Simulation::step(), after the final charge density
-    Diagnostics,    // before each Simulation::write(): fill state.diagnostics
+    Diagnostics,    // fill state.diagnostics on demand in Simulation::compute_diagnostics()
 };
 
 /**
@@ -34,26 +33,22 @@ class Hook {
     virtual void apply(State& s) = 0;
 
     /** Called once from Simulation::initialize() before any stage runs, e.g. to allocate Views. */
-    virtual void setup(State& /*s*/) {}
+    virtual void setup(State& /*s*/);
 
-    virtual std::string name() const { return "hook"; }
+    virtual std::string name() const;
 };
 
 /** Hook that calls a host function. Used to plug existing callables (e.g. legacy World methods). */
 class FunctionHook : public Hook {
   public:
-    explicit FunctionHook(std::function<void(State&)> fn, std::string name = "function_hook")
-        : fn_(std::move(fn)),
-          name_(std::move(name)) {}
+    explicit FunctionHook(std::function<void(State&)> fn, std::string name = "function_hook");
 
-    void apply(State& s) override { fn_(s); }
-    std::string name() const override { return name_; }
+    void apply(State& s) override;
+    std::string name() const override;
 
   private:
     std::function<void(State&)> fn_;
     std::string name_;
 };
 
-inline std::shared_ptr<Hook> make_hook(std::function<void(State&)> fn, std::string name = "function_hook") {
-    return std::make_shared<FunctionHook>(std::move(fn), std::move(name));
-}
+std::shared_ptr<Hook> make_hook(std::function<void(State&)> fn, std::string name = "function_hook");

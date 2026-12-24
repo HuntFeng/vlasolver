@@ -83,9 +83,13 @@ All dependencies and their exact build recipes are documented in `.devcontainer/
 | CUDA | ≥ 12.3 | GPU toolchain (optional — only needed for CUDA backend) |
 | Kokkos | 4.5.01 | `CUDA`, `OpenMP`, `Serial` backends (customize backends as needed) |
 | KokkosKernels | 4.5.01 | Sparse linear algebra |
-| HDF5 | 1.14.5 | Parallel I/O |
-| HighFive | 2.10.1 | C++ HDF5 wrapper |
-| libinih | (system) | INI file parsing |
+| HDF5 | 1.14.5 | Legacy example output |
+| HighFive | 2.10.1 | C++ HDF5 wrapper for the legacy writer |
+| libinih | (system) | INIReader for legacy examples |
+
+The core builds as `libvlasolver.so`. When building Kokkos and KokkosKernels from source,
+configure **both** with `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`. Older CUDA images with
+non-PIC archives need to be rebuilt using the updated definition.
 
 After installing dependencies, configure CMake with C++20 and the same Kokkos backends you intend to use:
 
@@ -107,6 +111,19 @@ apptainer run --nv .devcontainer/kokkos_cuda.sif cmake --build build
 ```
 
 For a release build, add `-DCMAKE_BUILD_TYPE=Release` to the configure step.
+
+The C++ examples are enabled by default. To build and test just the shared library
+without HighFive, HDF5 or INIReader, run the following in your build environment.
+
+```bash
+cmake -B build-core -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_BUILD_LEGACY_EXAMPLES=OFF
+cmake --build build-core --parallel
+ctest --test-dir build-core --output-on-failure
+```
+
+Link CMake consumers to the `vlasolver` target. Call `sim.compute_diagnostics()` to
+refresh `sim.state().diagnostics` in memory. The optional `vlasolver_legacy` target
+provides the HDF5 writer and example output schedule.
 
 ### Running an Example
 

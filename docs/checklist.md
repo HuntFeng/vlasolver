@@ -157,13 +157,20 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
       `sheath_kinetic` regression pass at rtol 1e-8 with unchanged references.
 
 **1.6 Compiled library**
-- [ ] Move the implementations out of the headers into `src/*.cpp` (headers keep declarations
+- [x] Move the implementations out of the headers into `src/*.cpp` (headers keep declarations
       and the small `KOKKOS_INLINE_FUNCTION` helpers)
-- [ ] Build `libvlasolver` as a shared library; the examples link against it
-- [ ] Replace core `Simulation::write()` with `compute_diagnostics()`. Have legacy drivers,
-      including the Phase 1.5 port, run diagnostics before calling `Writer::write()`
-- [ ] Limit HighFive, native HDF5 and INIReader to optional legacy targets. Build the core
-      without those dependencies and rerun legacy regressions with the targets enabled
+- [x] Build `libvlasolver` as a shared library and link the examples against it.
+      Kokkos and KokkosKernels both need position-independent code.
+- [x] Replace core `Simulation::write()` with `compute_diagnostics()`. The legacy adapter
+      and the Phase 1.5 port share `legacy::run_with_output()`, which runs diagnostics before
+      calling `Writer::write()` at each output step.
+- [x] Limit HighFive, native HDF5 and INIReader to optional legacy targets. CI builds
+      and tests the core with `VLASOLVER_BUILD_LEGACY_EXAMPLES=OFF`, then enables the
+      examples for the HDF5 output test and regression suite. The default is ON.
+- [x] Both C++ tests pass on OpenMP and CUDA. All 9 OpenMP and 7/9 CUDA regressions
+      match the unchanged references at rtol 1e-8. For `cylinder` and `sheath_rough_wall`,
+      all saved fields matched the Phase 1.5 CUDA build exactly in a direct comparison.
+      The existing CUDA image needed a local PIC rebuild of Kokkos and KokkosKernels.
 
 ## Phase 2: Native builds and CI
 

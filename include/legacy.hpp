@@ -2,14 +2,11 @@
 #include "hook.hpp"
 #include "poisson.hpp"
 #include "simulation.hpp"
-#include "writer.hpp"
-#include <Kokkos_Core.hpp>
-#include <filesystem>
-#include <iomanip>
+#include <cstddef>
 #include <memory>
 #include <set>
-#include <sstream>
 #include <string>
+#include <utility>
 
 /**
  * Legacy adapter: runs a CRTP World example through Simulation with the old output schedule and
@@ -18,18 +15,14 @@
 namespace legacy {
 
 /** Delete `folder` if it exists and recreate it empty (what the old Writer constructor did). */
-inline void prepare_folder(const std::string& folder) {
-    if (std::filesystem::exists(folder))
-        std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
-}
+void prepare_folder(const std::string& folder);
 
 /** "<folder>/<prefix>_<step>.h5", with `step` zero-padded to the digit count of `total_steps`. */
-inline std::string output_path(const std::string& folder, const std::string& prefix, size_t step, size_t total_steps) {
-    std::ostringstream oss;
-    oss << std::setw(std::to_string(total_steps).length()) << std::setfill('0') << step;
-    return folder + "/" + prefix + "_" + oss.str() + ".h5";
-}
+std::string output_path(const std::string& folder, const std::string& prefix, size_t step, size_t total_steps);
+
+/** Initialize the configured simulation and write diagnostics at step zero, each interval and the final step. */
+void run_with_output(Simulation& sim, size_t total_steps, size_t diag_steps, double total_time,
+                     const std::string& folder, const std::string& prefix, const std::set<std::string>& fields);
 
 /**
  * Run `world` (a class derived from World<W>) for world.total_steps steps of world.dt, the way the
@@ -45,8 +38,6 @@ inline std::string output_path(const std::string& folder, const std::string& pre
 template <typename W>
 void run(W& world, std::shared_ptr<PoissonSolverBase> poisson, const std::string& folder, const std::string& prefix,
          const std::set<std::string>& fields) {
-    prepare_folder(folder);
-
     Simulation sim(world);
     sim.add_hook(Stage::Setup, make_hook([&world](State&) { world.initialize_distribution(); },
                                          "legacy_initialize_distribution"));
@@ -62,23 +53,7 @@ void run(W& world, std::shared_ptr<PoissonSolverBase> poisson, const std::string
         sim.set_poisson_solver(std::move(poisson));
     }
 
-    auto write = [&](double time) {
-        Kokkos::printf("(Writer) Writing step %zu at time %f\n", world.step, time);
-        sim.write(output_path(folder, prefix, world.step, world.total_steps), fields);
-    };
-
-    Kokkos::printf("Step %zu:\n", world.step);
-    sim.initialize();
-    write(0.0);
-
-    for (size_t k = 1; k <= world.total_steps; ++k) {
-        Kokkos::printf("Step %zu:\n", k);
-        sim.step();
-        if (world.step % world.diag_steps == 0)
-            write(world.step * world.dt);
-    }
-    if (world.step % world.diag_steps != 0)
-        write(world.total_time);
+    run_with_output(sim, world.total_steps, world.diag_steps, world.total_time, folder, prefix, fields);
 }
 
 } // namespace legacy

@@ -76,6 +76,7 @@ From: nvidia/cuda:12.3.0-devel-ubuntu22.04
     cmake -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_STANDARD=20 \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=On \
     -DKokkos_ARCH_AMPERE80=On \
     -DKokkos_ENABLE_CUDA=On \
     -DKokkos_ENABLE_OPENMP=On \
@@ -94,6 +95,7 @@ From: nvidia/cuda:12.3.0-devel-ubuntu22.04
     cmake -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_STANDARD=20 \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=On \
     -DKokkos_ROOT=/usr/local \
     -DKokkosKernels_ENABLE_EXPERIMENTAL=On
     cmake --build build --parallel 4

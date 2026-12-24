@@ -1,62 +1,60 @@
 cmake_minimum_required(VERSION 3.22)
 project(Vlasolver CXX)
 
-# options
+option(VLASOLVER_BUILD_LEGACY_EXAMPLES "Build the C++ examples with INI input and HDF5 output" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     message(STATUS "Setting build type to 'Debug' as none was specified.")
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Choose the type of build." FORCE)
 endif()
 
-# find required packages
 find_package(Kokkos REQUIRED)
 find_package(KokkosKernels REQUIRED)
-find_package(OpenMP REQUIRED)
-find_package(HighFive REQUIRED)
 
-# create the core library as interface (header-only)
-add_library(vlasolver INTERFACE)
-target_include_directories(vlasolver
-                           INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(vlasolver INTERFACE Kokkos::kokkos KokkosKernels::kokkoskernels HighFive INIReader)
+add_library(vlasolver SHARED
+    src/grid.cpp
+    src/hook.cpp
+    src/state.cpp
+    src/simulation.cpp
+    src/vlasov.cpp
+    src/poisson_1st_order.cpp
+    src/poisson_2nd_order.cpp
+    src/bc/particle.cpp
+    src/bc/potential.cpp
+    src/physics/surface_charge.cpp
+)
+target_include_directories(vlasolver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(vlasolver PUBLIC cxx_std_20)
+target_link_libraries(vlasolver PUBLIC Kokkos::kokkos PRIVATE KokkosKernels::kokkoskernels)
 
-# set common compiler options
-target_compile_features(vlasolver INTERFACE cxx_std_20)
+if(VLASOLVER_BUILD_LEGACY_EXAMPLES)
+    # HighFive discovers and links native HDF5.
+    find_package(HighFive REQUIRED)
+    find_path(INIReader_INCLUDE_DIR NAMES INIReader.h REQUIRED)
+    find_library(INIReader_LIBRARY NAMES INIReader REQUIRED)
 
-# build provided examples
-add_executable(advection examples/advection/main.cpp)
-target_link_libraries(advection PRIVATE vlasolver)
-add_executable(cylinder examples/cylinder/main.cpp)
-target_link_libraries(cylinder PRIVATE vlasolver)
-add_executable(sheath examples/sheath/main.cpp)
-target_link_libraries(sheath PRIVATE vlasolver)
-add_executable(sheath_rough_wall examples/sheath_rough_wall/main.cpp)
-target_link_libraries(sheath_rough_wall PRIVATE vlasolver)
-add_executable(sheath_oml examples/sheath_oml/main.cpp)
-target_link_libraries(sheath_oml PRIVATE vlasolver)
-add_executable(poisson examples/poisson/main.cpp)
-target_link_libraries(poisson PRIVATE vlasolver)
-add_executable(star examples/star/main.cpp)
-target_link_libraries(star PRIVATE vlasolver)
-add_executable(sheath_kinetic examples/sheath_kinetic/main.cpp)
-target_link_libraries(sheath_kinetic PRIVATE vlasolver)
+    add_library(vlasolver_legacy STATIC src/legacy/legacy.cpp src/legacy/writer.cpp)
+    target_link_libraries(vlasolver_legacy PUBLIC vlasolver PRIVATE HighFive)
+
+    foreach(example IN ITEMS advection cylinder sheath sheath_rough_wall sheath_oml poisson star sheath_kinetic)
+        add_executable(${example} examples/${example}/main.cpp)
+        target_link_libraries(${example} PRIVATE vlasolver_legacy)
+        if(NOT example STREQUAL "advection" AND NOT example STREQUAL "poisson")
+            target_include_directories(${example} PRIVATE ${INIReader_INCLUDE_DIR})
+            target_link_libraries(${example} PRIVATE ${INIReader_LIBRARY})
+        endif()
+    endforeach()
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
     add_executable(test_hooks tests/cpp/test_hooks.cpp)
     target_link_libraries(test_hooks PRIVATE vlasolver)
     add_test(NAME hooks COMMAND test_hooks)
-endif()
 
-# print helpful information when configuration is done
-message(STATUS "")
-message(STATUS "=== Vlasolver Configuration Summary ===")
-message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
-message(STATUS "To build examples: cmake --build . ")
-message(STATUS "To build your own examples:")
-message(STATUS "  1. Add to this CMakeLists.txt:")
-message(STATUS "     add_executable(your_example path/to/your_example.cpp)")
-message(STATUS "     target_link_libraries(your_example PRIVATE vlasolver)")
-message(STATUS "  2. Or create your own CMakeLists.txt that finds this package")
-message(STATUS "=======================================")
-message(STATUS "")
+    if(VLASOLVER_BUILD_LEGACY_EXAMPLES)
+        add_executable(test_legacy_output tests/cpp/test_legacy_output.cpp)
+        target_link_libraries(test_legacy_output PRIVATE vlasolver_legacy HighFive)
+        add_test(NAME legacy_output COMMAND test_legacy_output)
+    endif()
+endif()

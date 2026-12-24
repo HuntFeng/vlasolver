@@ -143,6 +143,31 @@ void test_potential_bc() {
     check(host(s.poisson_bc_map)(2, 2).type == None, "clear old object BC");
 }
 
+void test_compute_diagnostics() {
+    Simulation sim(Grid({4, 5, 4, 4}, 3, {0, 0}, {4, 5}), 1, ElectronModel::Kinetic);
+    auto& state = sim.state();
+    state.dt = 0.125;
+    Kokkos::deep_copy(state.eta, 1.0);
+    int calls = 0;
+    sim.add_hook(Stage::Diagnostics, make_hook([&](State& s) {
+        ++calls;
+        s.diagnostics["sample"] = Kokkos::View<double**>("sample", s.grid.ncells[0], s.grid.ncells[1]);
+        Kokkos::deep_copy(s.diagnostics.at("sample"), s.time);
+    }));
+    sim.add_hook(Stage::Diagnostics, make_hook([](State& s) {
+        check(host(s.diagnostics.at("sample"))(3, 3) == s.time, "diagnostics run in registration order");
+    }));
+
+    sim.initialize();
+    check(calls == 0, "initialization does not compute diagnostics");
+    sim.compute_diagnostics();
+    check(calls == 1 && state.step == 0 && state.time == 0, "initial diagnostics");
+    sim.advance(2);
+    check(calls == 1 && host(state.diagnostics.at("sample"))(3, 3) == 0, "diagnostics are on demand");
+    sim.compute_diagnostics();
+    check(calls == 2 && state.step == 2 && state.time == 0.25, "refresh diagnostics without advancing");
+}
+
 void test_surface_charge() {
     Simulation sim(Grid({4, 8, 4, 4}, 3, {0, 0}, {10, 8}), 2, ElectronModel::Kinetic);
     auto& s = sim.state();
@@ -184,6 +209,7 @@ int main(int argc, char** argv) {
         test_electron_inflow_scale();
         test_narrow_periodic_grid();
         test_potential_bc();
+        test_compute_diagnostics();
         test_surface_charge();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

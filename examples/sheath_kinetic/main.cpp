@@ -164,21 +164,6 @@ int main(int argc, char* argv[]) {
     sim.add_hook(Stage::JumpConditions, charge);
     sim.set_poisson_solver(std::make_shared<PoissonSolver1stOrder>(1e-6, 100000, 0.5));
 
-    legacy::prepare_folder(output_folder);
-    auto write = [&](double time) {
-        Kokkos::printf("(Writer) Writing step %zu at time %f\n", s.step, time);
-        sim.write(legacy::output_path(output_folder, output_prefix, s.step, total_steps), {"ni", "ne", "phi"});
-    };
-    Kokkos::printf("Step 0:\n");
-    sim.initialize();
-    write(0.0);
-    for (int k = 1; k <= total_steps; ++k) {
-        Kokkos::printf("Step %d:\n", k);
-        sim.step();
-        if (k % diag_steps == 0)
-            write(k * dt);
-    }
-    if (total_steps % diag_steps != 0)
-        write(total_time);
+    legacy::run_with_output(sim, total_steps, diag_steps, total_time, output_folder, output_prefix, {"ni", "ne", "phi"});
     Kokkos::printf("Total time taken: %f seconds\n", timer.seconds());
 }

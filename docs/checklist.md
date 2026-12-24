@@ -149,8 +149,12 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
       All 9 OpenMP regression cases and the CUDA `sheath_kinetic` case pass at rtol 1e-8.
 
 **1.5 First port**
-- [ ] Rewrite `sheath_kinetic/main.cpp` using `Simulation` and the built-ins, with no subclassing
-- [ ] Regression passes
+- [x] Rewrite `sheath_kinetic/main.cpp` using `Simulation` and the built-ins, with no subclassing.
+      `bc::ElectronInflowScale` applies the ghost potential and per-column ion/electron density
+      ratio after `PrescribedInflow`. At `JumpConditions`, publish the wall charge before
+      accumulating flux for the next solve. This preserves the initial and half-step samples.
+- [x] Hook tests pass on OpenMP and CUDA. All 9 OpenMP regressions and the CUDA
+      `sheath_kinetic` regression pass at rtol 1e-8 with unchanged references.
 
 **1.6 Compiled library**
 - [ ] Move the implementations out of the headers into `src/*.cpp` (headers keep declarations

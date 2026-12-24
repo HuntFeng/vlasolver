@@ -73,6 +73,43 @@ void test_particle_bc() {
     }
 }
 
+void test_electron_inflow_scale() {
+    State s(Grid({4, 5, 3, 3}, 2, {0, 0}, {2, 5}), 2, ElectronModel::Kinetic);
+    Kokkos::deep_copy(s.f, 7.0);
+    Kokkos::View<double****> profile("electrons", 8, 2, 7, 7);
+    Kokkos::deep_copy(profile, 2.0);
+    bc::PrescribedInflow top(bc::Side::YHigh, 0, profile);
+    bc::ElectronInflowScale scale(bc::Side::YHigh, 0, 1);
+
+    // Before the first solve n is zero and the initial ghost potential is nonzero.
+    auto phi = host(s.phi);
+    phi(2, 8) = Kokkos::log(0.5);
+    Kokkos::deep_copy(s.phi, phi);
+    top.apply(s);
+    scale.apply(s);
+    auto f = host(s.f);
+    check(Kokkos::abs(f(2, 8, 3, 3, 0) - 1.0) < 1e-12 && f(2, 7, 3, 3, 0) == 2, "initial electron potential");
+
+    auto n = host(s.n);
+    n(2, 6, 0) = 2;
+    n(2, 6, 1) = 3;
+    n(3, 6, 0) = 4;
+    n(3, 6, 1) = 1;
+    n(4, 6, 1) = 1;
+    Kokkos::deep_copy(s.n, n);
+    Kokkos::deep_copy(s.phi, 0.0);
+    top.apply(s);
+    scale.apply(s);
+    f = host(s.f);
+    check(f(2, 8, 2, 2, 0) == 3 && f(3, 7, 4, 4, 0) == 0.5, "column-wise density ratio");
+    check(f(4, 7, 2, 2, 0) == 2, "empty electron column");
+    check(f(2, 6, 2, 2, 0) == 7 && f(2, 7, 1, 2, 0) == 7 && f(2, 7, 2, 2, 1) == 7,
+          "leave interior, velocity ghosts and ions unchanged");
+
+    bc::ElectronInflowScale(bc::Side::XLow, 0, 1).apply(s);
+    check(host(s.f)(0, 6, 3, 3, 0) == 10.5, "left boundary samples the first interior column");
+}
+
 void test_narrow_periodic_grid() {
     State s(Grid({1, 2, 2, 2}, 3, {0, 0}, {1, 2}), 1, ElectronModel::Kinetic);
     auto f = host(s.f);
@@ -144,6 +181,7 @@ int main(int argc, char** argv) {
     Kokkos::ScopeGuard guard(argc, argv);
     try {
         test_particle_bc();
+        test_electron_inflow_scale();
         test_narrow_periodic_grid();
         test_potential_bc();
         test_surface_charge();

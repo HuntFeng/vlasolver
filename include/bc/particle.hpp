@@ -162,4 +162,42 @@ class PrescribedInflow : public Hook {
     double scale_ = 1.0;
 };
 
+/**
+ * Apply after PrescribedInflow for electrons in normalized units (Te = 1, q = -1).
+ * Multiply the zero-potential profile by exp(phi) in each ghost cell and by ni/ne
+ * from the adjacent interior row or column. Before the first density calculation
+ * only the potential factor applies.
+ */
+class ElectronInflowScale : public Hook {
+  public:
+    ElectronInflowScale(Side side, int electron, int ion) : side_(side), electron_(electron), ion_(ion) {}
+
+    void apply(State& s) override {
+        const int e = electron_, ion = ion_;
+        detail::check_species(e, s.nspecies);
+        detail::check_species(ion, s.nspecies);
+        const auto slab = detail::ghost_slab(s.grid, side_);
+        const int g = s.grid.ngc;
+        const bool x = side_ == Side::XLow || side_ == Side::XHigh;
+        const bool low = side_ == Side::XLow || side_ == Side::YLow;
+        const int edge = low ? g : s.grid.ncells[x ? 0 : 1] - g - 1;
+        auto f = s.f;
+        auto n = s.n;
+        auto phi = s.phi;
+        Kokkos::parallel_for(
+            "ElectronInflowScale", Kokkos::MDRangePolicy({slab.i0, slab.j0, g, g},
+                {slab.i0 + slab.nx, slab.j0 + slab.ny, s.grid.ncells[2] - g, s.grid.ncells[3] - g}),
+            KOKKOS_LAMBDA(int i, int j, int iv, int jv) {
+                const int ii = x ? edge : i, jj = x ? j : edge;
+                const double ne = n(ii, jj, e);
+                const double ratio = ne > 0.0 ? n(ii, jj, ion) / ne : 1.0;
+                f(i, j, iv, jv, e) *= Kokkos::exp(phi(i, j)) * ratio;
+            });
+    }
+
+  private:
+    Side side_;
+    int electron_, ion_;
+};
+
 } // namespace bc

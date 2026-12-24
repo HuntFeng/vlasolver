@@ -1,0 +1,154 @@
+#include "bc/particle.hpp"
+#include "bc/potential.hpp"
+#include "physics/surface_charge.hpp"
+#include "simulation.hpp"
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void check(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+template <class View>
+auto host(const View& v) {
+    return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), v);
+}
+
+void test_particle_bc() {
+    // Interior velocities are -1, 0, 1 for species 0 and 1, 2, 3 for species 1.
+    State s(Grid({4, 5, 3, 3}, 2, {0, 0}, {2, 5}), 2, ElectronModel::Kinetic);
+    s.set_species(0, "e", 1, -1, 1, {-1.5, -1.5}, {3, 3});
+    s.set_species(1, "i", 1, 1, 1, {0.5, 0.5}, {3, 3});
+    Kokkos::deep_copy(s.f, 1.0);
+    bc::ZeroInflow(bc::Side::YLow).apply(s);
+    bc::ZeroInflow(bc::Side::YHigh).apply(s);
+    bc::ZeroInflow(bc::Side::XLow, 0).apply(s);
+    bc::ZeroInflow(bc::Side::XHigh, 0).apply(s);
+    auto f = host(s.f);
+    check(f(3, 0, 2, 4, 0) == 0 && f(3, 1, 2, 3, 0) == 1 && f(3, 1, 2, 2, 0) == 1, "bottom inflow");
+    check(f(3, 1, 2, 2, 1) == 0 && f(3, 8, 2, 2, 1) == 1 && f(3, 7, 2, 2, 0) == 0, "species velocities");
+    check(f(1, 3, 4, 2, 0) == 0 && f(1, 3, 4, 2, 1) == 1 && f(6, 3, 2, 2, 0) == 0, "x inflow");
+    check(f(3, 2, 2, 4, 0) == 1 && f(3, 0, 2, 5, 0) == 1, "interior and velocity ghosts");
+
+    auto eta = host(s.eta);
+    auto normal = host(s.normal);
+    eta(3, 3) = -1;
+    for (int i : {3, 4}) {
+        normal(i, 3, 0) = -0.6;
+        normal(i, 3, 1) = 0.8;
+    }
+    Kokkos::deep_copy(s.eta, eta);
+    Kokkos::deep_copy(s.normal, normal);
+    bc::AbsorbingWall(0).apply(s);
+    f = host(s.f);
+    check(f(3, 3, 2, 3, 0) == 0 && f(3, 3, 4, 3, 0) == 1 && f(3, 3, 3, 3, 0) == 1, "wall direction");
+    check(f(3, 3, 3, 4, 1) == 1 && f(4, 3, 3, 4, 0) == 1, "wall species and eta mask");
+    bc::AbsorbingWall().apply(s);
+    check(host(s.f)(3, 3, 3, 4, 1) == 0, "wall all species");
+
+    Kokkos::View<double****> profile("top", 8, 2, 7, 7);
+    auto p = host(profile);
+    p(2, 0, 2, 2) = 4;
+    p(5, 1, 3, 4) = 7;
+    Kokkos::deep_copy(profile, p);
+    bc::PrescribedInflow inflow(bc::Side::YHigh, 1, profile);
+    inflow.apply(s);
+    check(host(s.f)(2, 7, 2, 2, 1) == 4, "default scale");
+    inflow.set_scale(0.5);
+    inflow.apply(s);
+    bc::Periodic(0).apply(s);
+    f = host(s.f);
+    check(f(2, 7, 2, 2, 1) == 2 && f(5, 8, 3, 4, 1) == 3.5, "scaled profile");
+    check(f(5, 8, 3, 4, 0) == 1 && f(5, 8, 3, 5, 1) == 1, "profile species and velocity ghosts");
+    check(f(6, 7, 2, 2, 1) == 2 && f(1, 8, 3, 4, 1) == 3.5, "periodic x corners");
+    bc::Periodic(1).apply(s);
+    f = host(s.f);
+    check(f(2, 7, 2, 2, 1) == 1 && f(3, 0, 2, 4, 0) == 1, "periodic y");
+    try {
+        bc::PrescribedInflow(bc::Side::XLow, 0, profile).apply(s);
+        throw std::runtime_error("accepted mismatched profile");
+    } catch (const std::invalid_argument&) {
+    }
+}
+
+void test_narrow_periodic_grid() {
+    State s(Grid({1, 2, 2, 2}, 3, {0, 0}, {1, 2}), 1, ElectronModel::Kinetic);
+    auto f = host(s.f);
+    f(3, 3, 0, 0, 0) = 1;
+    f(3, 4, 0, 0, 0) = 2;
+    Kokkos::deep_copy(s.f, f);
+    bc::Periodic(0).apply(s);
+    bc::Periodic(1).apply(s);
+    f = host(s.f);
+    for (int i = 0; i < 7; ++i)
+        for (int j = 0; j < 8; ++j)
+            check(f(i, j, 0, 0, 0) == (j % 2 ? 1 : 2), "wrap from interior across multiple periods");
+}
+
+void test_potential_bc() {
+    State s(Grid({4, 5, 3, 3}, 2, {0, 0}, {2, 5}), 1, ElectronModel::Kinetic);
+    auto eta = host(s.eta);
+    eta(3, 3) = 1;
+    Kokkos::deep_copy(s.eta, eta);
+    bc::PotentialBC bc_map({{Periodic}, {Periodic}, {Neumann, 2}, {Dirichlet, 3}, true, -4});
+    bc_map.apply(s);
+    auto map = host(s.poisson_bc_map);
+    check(map(0, 0).type == Periodic && map(7, 8).type == Periodic, "x wins at corners");
+    check(map(3, 1).type == Neumann && map(3, 1).val == 2, "bottom wins over object");
+    check(map(3, 7).type == Dirichlet && map(3, 7).val == 3, "top wins over object");
+    check(map(2, 2).type == Dirichlet && map(2, 2).val == -4 && map(3, 3).type == None, "object mask");
+    bc_map.set_object_value(-5);
+    bc_map.apply(s);
+    check(host(s.poisson_bc_map)(2, 2).val == -5, "updated object potential");
+    bc::PotentialBC({}).apply(s);
+    check(host(s.poisson_bc_map)(2, 2).type == None, "clear old object BC");
+}
+
+void test_surface_charge() {
+    Simulation sim(Grid({4, 8, 4, 4}, 3, {0, 0}, {10, 8}), 2, ElectronModel::Kinetic);
+    auto& s = sim.state();
+    s.dt = 0.125;
+    s.set_species(0, "e", 1, -1, 1, {-3, -2}, {6, 4});
+    s.set_species(1, "i", 1, 1, 1, {-2, -4}, {4, 8});
+    auto eta = host(s.eta);
+    for (int i = 0; i < eta.extent_int(0); ++i)
+        for (int j = 0; j < eta.extent_int(1); ++j)
+            eta(i, j) = j - 4;
+    Kokkos::deep_copy(s.eta, eta);
+    Kokkos::deep_copy(s.f, 1.0);
+    Kokkos::deep_copy(s.jump_a, 1.0);
+    // Supply a known distribution at StepEnd, independent of the transport scheme.
+    sim.add_hook(Stage::StepBegin, make_hook([](State& s) { Kokkos::deep_copy(s.f, 0.0); }));
+    sim.add_hook(Stage::StepEnd, make_hook([](State& s) { Kokkos::deep_copy(s.f, 1.0); }));
+    auto charge = std::make_shared<SurfaceCharge>(-3.0);
+    auto publish = charge->jump_conditions();
+    sim.add_hook(Stage::StepEnd, charge);
+    sim.add_hook(Stage::JumpConditions, publish);
+    sim.initialize();
+    check(charge->sigma() == -3 && host(s.jump_a)(3, 5) == 0 && host(s.jump_b)(3, 5) == 3, "initial jump");
+    // Per unit length the ions contribute 4*(3+1)*2, electrons -4*(1.5+0.5)*1.5.
+    // The integrated current is 200 over Lx=10, so each step adds 2.5 to sigma.
+    sim.step();
+    check(charge->sigma() == -0.5 && host(s.jump_b)(3, 5) == 3, "accumulate only at StepEnd");
+    sim.step();
+    check(charge->sigma() == 2 && host(s.jump_b)(3, 5) == 0.5, "publish on the next solve");
+    publish->apply(s);
+    publish->apply(s);
+    check(charge->sigma() == 2 && host(s.jump_b)(3, 5) == -2, "publication does not accumulate charge");
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    Kokkos::ScopeGuard guard(argc, argv);
+    try {
+        test_particle_bc();
+        test_narrow_periodic_grid();
+        test_potential_bc();
+        test_surface_charge();
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

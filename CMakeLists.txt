@@ -41,6 +41,13 @@ target_link_libraries(star PRIVATE vlasolver)
 add_executable(sheath_kinetic examples/sheath_kinetic/main.cpp)
 target_link_libraries(sheath_kinetic PRIVATE vlasolver)
 
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_hooks tests/cpp/test_hooks.cpp)
+    target_link_libraries(test_hooks PRIVATE vlasolver)
+    add_test(NAME hooks COMMAND test_hooks)
+endif()
+
 # print helpful information when configuration is done
 message(STATUS "")
 message(STATUS "=== Vlasolver Configuration Summary ===")

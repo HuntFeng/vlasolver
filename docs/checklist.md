@@ -1,0 +1,259 @@
+# Vlasolver Python Front End: Progress Checklist
+
+Companion to `python_frontend_plan.md`. Each sub-phase should end with the regression test
+passing. If one doesn't, stop and fix it before moving on.
+
+Design decisions (see the plan's status section): the species count and electron model are
+runtime values (species table, no `<N, EM>` templates); all species share one spatial grid;
+AMR and multi-GPU are deferred, as long as the design does not block them.
+
+The target is a native uv/pip install with registered Python diagnostics and optional HDF5 I/O. Completed entries below
+record the original container and C++ writer setup. Phase 2 retires the images after native
+validation. Phase 4 removes the legacy writer once every driver has a replacement.
+
+## Phase 0: Safety net and CI
+
+**0.1 Make CPU builds work**
+- [x] Remove `#include <Cuda/Kokkos_Cuda_Team.hpp>` from `include/poisson_1st_order.hpp`
+- [x] Build every example with the Kokkos OpenMP (or Serial) backend locally
+- [x] Confirm the OpenMP results match the CUDA results within a loose tolerance
+      (6/8 agree to 1e-8; `sheath_rough_wall` ~4e-6, `cylinder` ~3e-3 because Gauss-Seidel stopping is
+      sensitive. `cylinder` on CUDA also varies ~1e-11 run to run: source not yet found)
+
+**0.2 Toy-size configs**
+- [x] Add an `input_ci.ini` to each example (e.g. `nx=8, ny=32, nvx=nvy=16`, 20 steps)
+- [x] Check that each toy run finishes in under ~10 s on CPU (`star`, `sheath_oml`: 4 steps, ~10 s;
+      the 2nd-order solver rebuilds its ILU on every solve even though the matrix is fixed)
+
+**0.3 Checksums**
+- [x] Write `tests/checksum.py`: read the HDF5 output and dump sum, sum of absolute values, min and max per field to JSON
+- [x] Generate reference JSONs from the current `main` and commit them under `tests/reference/`
+- [x] Write `tests/test_regression.py` (pytest): run each toy example and compare against its reference with `rtol` ~1e-8
+- [x] Add `--update-references` to regenerate the references when a change is meant to alter results
+
+**0.4 Unit tests (start small)**
+- [~] Add Catch2 to CMake: deferred. Revisit in Phase 1 (built-in hooks) or Phase 3, where pytest
+      through the bindings may cover the same ground
+- [x] Test the Poisson stencils: `poisson` (16x16) and `poisson_32` (32x32) checksum cases in
+      `tests/test_regression.py`, with the current `examples/poisson` output as the reference
+- [x] Ghost reconstruction: covered by the `advection` regression case
+
+**0.5 GitHub Actions**
+- [x] Build an OpenMP container with Kokkos and KokkosKernels, and push it to GHCR (or use `actions/cache` on the Kokkos install)
+      (`ghcr.io/huntfeng/vlasolver-ci:openmp`, public; built by `ci-image.yml` from `.devcontainer/kokkos_openmp.Dockerfile`)
+- [x] Workflow `ci.yml`: build, unit tests, toy regression on every PR (no C++ unit tests, see 0.4)
+- [~] Compile-only CUDA job in an `nvidia/cuda` container: dropped. CUDA is built and run locally;
+      before merging Phase 1 refactors, build `build-cuda` and run one example on the GPU (nvcc rejects
+      kernel lambdas in private/protected member functions and host-only calls in kernels, which
+      the OpenMP build accepts)
+- [~] Make CI a required check on `main`, do this later
+
+**0.6 Full-size validation (off GitHub)** Dropped
+- [~] `scripts/validate_hpc.sh`: full-size `sheath_kinetic` and `sheath`, plus the `advection` and `poisson` convergence studies
+- [~] Automatic checks: wall potential against the analytic `phi_w`, measured convergence order
+- [~] Decide how it runs: by hand before releases, or as a cron job on the cluster
+
+## Phase 1: C++ core refactor (no Python yet)
+
+**1.1 State**
+- [x] Add `State<N, EM>` holding the physics fields, species and time (`include/state.hpp`)
+- [x] Make `World` hold a `State` and forward to it (incremental step): `World` inherits from
+      `State`, so the CRTP examples still see `f`, `eta`, ... unqualified. `current_step` became
+      `step` and `extra_fields` became `diagnostics`
+- [x] Move `flux`, `flux_1st`, `df` into `Vlasolver`
+- [x] Regression passes (OpenMP; CUDA build compiles and `sheath_kinetic` matches on the GPU)
+
+**1.1b Runtime species and electron model**
+- [x] `SpeciesParams` (m, q, T, velocity grid) and the species table in `State`
+      (`species` device View + `species_h` host mirror, written only by `set_species()`)
+      (`include/species.hpp`; also stores `Lvx`, `Lvy` so the CFL warning keeps the old `vmax`)
+- [x] `State` takes `nspecies` and `ElectronModel` at runtime; drop the `<N, EM>` template
+- [x] `Grid` without a template: spatial origin/size shared by all species, plus `nvx`, `nvy`
+      (`center(i, j, iv, jv, p)` and `spacing(p)` overloads take a `SpeciesParams`, same arithmetic
+      as the old per-species `center`/`spacing`)
+- [x] Port the kernels in `vlasov.hpp`, both Poisson solvers and `Writer` (runtime species
+      loop, captured `boltzmann` flag). `pfc_update` copies `species_h(sp)` on the host and
+      captures it by value; kernels that loop over species read the device table
+- [x] Legacy examples: `World<WT>` passes species count and model to `State`; `main()` calls
+      `set_species()`; kernel uses of `m[sp]`, `q[sp]`, `grid.center(..., sp)` read the table.
+      The kinetic examples abort if the electron and ion spatial grids in the ini differ
+- [x] Regression passes (OpenMP, all 9 cases at rtol 1e-8)
+- [x] Timing: no measurable slowdown vs. 1.1 on the toy configs and one larger run (CPU and GPU)
+      (toy configs, min of 3 runs: CPU ratios 0.75-1.08, GPU 0.98-1.09 apart from the 0.1 s
+      `advection` run; full-grid `sheath_kinetic`, 10 steps on GPU: 19.32 s -> 19.35 s.
+      The full-grid run was not timed on CPU)
+- [x] CUDA build compiles and one example matches on the GPU (7/9 match, same as the 1.1
+      baseline CUDA build: `cylinder` and `sheath_rough_wall` differ as documented in 0.1)
+
+**1.2 Hooks and Simulation**
+- [x] Add the `Stage` enum and `Hook` base class (`include/hook.hpp`; plus `FunctionHook` /
+      `make_hook()` wrapping a host callable)
+- [x] Add `Simulation` with `initialize()`, `step()`, `advance()`, `write()`
+      (`step` is incremented at the start of `step()`, so hooks inside step k see `step == k`)
+      (`include/simulation.hpp`. Owns its `State`, or borrows one, e.g. a legacy `World`. The field
+      solve is a temporary `std::function` slot, `set_field_solver()`, until 1.3. `time` now
+      advances by `dt` per step; nothing read it before)
+- [x] Move the time loop out of `Vlasolver::solve()`; `Vlasolver` becomes a numerics engine on `State`
+      (non-template, holds `State&`; public `space_update`, `velocity_update`, `extrapolate_ib`,
+      `compute_charge_density`, `build_ghost_reconstruction`. The constructor no longer builds the
+      ghost tables: `Simulation::initialize()` does, after `eta` is final)
+- [x] `Writer` is a non-template `Writer::write(state, path, fields)`: no folder handling, file
+      naming or diagnostics (those moved to `Simulation::write()` and the legacy adapter)
+- [x] Legacy adapter: run the CRTP examples through `Simulation` (`World` methods as hooks,
+      old output schedule and file names) (`include/legacy.hpp`: `legacy::run(world, poisson, folder,
+      prefix, fields)`. `initialize_distribution`, `particle_boundary_conditions` and
+      `compute_diagnostics` become hooks; the Poisson solvers still call `potential_boundary_conditions`
+      and `poisson_jump_conditions` themselves until 1.3. The per-substage "(VlasovSolver) ..." log
+      lines are gone; "Step k:" and "(Writer) ..." remain)
+- [x] Regression passes (OpenMP, all 9 cases at rtol 1e-8; CUDA build compiles and 7/9 match on the
+      GPU, same as the 1.1 baseline: `cylinder` and `sheath_rough_wall` differ as documented in 0.1)
+
+**1.3 Poisson solvers**
+- [x] Add `PoissonSolverBase` with a virtual `solve()` and `compute_electric_field()`
+      (`include/poisson.hpp`; plus `setup(State&)`, called by `Simulation::initialize()` after the
+      normals and ghost tables. Solvers take `State&` per call, never call back into user code.
+      `Simulation::set_poisson_solver(shared_ptr)` replaces the temporary `set_field_solver()`;
+      the CRTP `PoissonSolver<T>` and advection's `EmptyPoissonSolver` are gone (no solver = no solve))
+- [x] Port the 1st- and 2nd-order solvers to it (numerics stay in a non-polymorphic
+      implementation class, since `KOKKOS_CLASS_LAMBDA` must not copy a vtable to the GPU)
+      (`Poisson1stOrderImpl` / `Poisson2ndOrderImpl` on `State&`, built in `setup()`. The wrappers
+      take only parameters, e.g. `std::make_shared<PoissonSolver1stOrder>(1e-6, 1e5, 0.5)`.
+      `omega` stays a `float` so the default is still 1.9f; the double 1.9 shifts `cylinder`)
+- [x] Remove the per-iteration `potential_boundary_conditions()` call
+      (the legacy adapter registers `potential_boundary_conditions()` at `PotentialBC` and
+      `poisson_jump_conditions()` at `JumpConditions`, once per solve. Note the 1st-order solver
+      used to call jump conditions *before* the BCs; `sheath_kinetic` now accumulates `sigma_w` at
+      the end of `poisson_jump_conditions()` to keep that order. `sheath_oml`'s guard also removed)
+- [x] Regression passes (the `sheath_kinetic` `last_step` guard is no longer needed)
+      (OpenMP, 8/9 bit-identical at rtol 1e-8. `sheath` changed on purpose and its reference was
+      regenerated: its floating wall relaxed `E_w` toward flux balance inside every Gauss-Seidel
+      iteration, which went unstable once called once per step. It is now Dirichlet `phi_w` on
+      the bottom ghost rows. The old loop pinned `phi_w` on the first interior row, so the sheath
+      moves by about one cell (dy = 0.625 toy, 0.16 production); interior `ni` changes by ~2e-5
+      and `ne` by ~1e-2. A face-centred wall at y = 0 is a candidate for `PotentialBC` in 1.4)
+- [x] CUDA build compiles and one example matches on the GPU (7/9 match, same as the 1.1
+      baseline: `cylinder` and `sheath_rough_wall` differ as documented in 0.1. Run pytest from
+      the host venv with an absolute image path: `--runner "apptainer exec --nv $PWD/.devcontainer/kokkos_cuda.sif"`)
+
+**1.4 Built-in hooks (only what `sheath_kinetic` needs)**
+- [x] `ZeroInflow` (particle hooks in `include/bc/particle.hpp`, namespace `bc`)
+- [x] `Periodic`
+- [x] `AbsorbingWall`
+- [x] `PrescribedInflow` (one full ghost slab per species with an adjustable scalar multiplier)
+- [x] `PotentialBC` (`include/bc/potential.hpp`, first match wins in order x low, x high,
+      y low, y high, object, interior)
+- [x] `SurfaceCharge` (`include/physics/surface_charge.hpp`, horizontal wall with plasma
+      above it. Register the charge at `StepEnd` to integrate flux with `dx` and divide by
+      `Lx`. Register `charge->jump_conditions()` at `JumpConditions` to publish `jump_b = -sigma`.)
+- [x] Hook tests pass on OpenMP and CUDA (`tests/cpp/test_hooks.cpp`, run by CTest).
+      All 9 OpenMP regression cases and the CUDA `sheath_kinetic` case pass at rtol 1e-8.
+
+**1.5 First port**
+- [ ] Rewrite `sheath_kinetic/main.cpp` using `Simulation` and the built-ins, with no subclassing
+- [ ] Regression passes
+
+**1.6 Compiled library**
+- [ ] Move the implementations out of the headers into `src/*.cpp` (headers keep declarations
+      and the small `KOKKOS_INLINE_FUNCTION` helpers)
+- [ ] Build `libvlasolver` as a shared library; the examples link against it
+- [ ] Replace core `Simulation::write()` with `compute_diagnostics()`. Have legacy drivers,
+      including the Phase 1.5 port, run diagnostics before calling `Writer::write()`
+- [ ] Limit HighFive, native HDF5 and INIReader to optional legacy targets. Build the core
+      without those dependencies and rerun legacy regressions with the targets enabled
+
+## Phase 2: Native builds and CI
+
+**2.1 Python build**
+- [ ] Switch to scikit-build-core and nanobind. Add `VLASOLVER_PYTHON` and `_core`.
+      Disable legacy targets by default for Python installs
+- [ ] Default to OpenMP. Add `VLASOLVER_FETCH_KOKKOS=ON` for pinned PIC builds of Kokkos
+      and KokkosKernels and `OFF` for external packages via `find_package` (plan Section 7)
+- [ ] Support `VLASOLVER_CUDA`, compatible compiler selection and explicit GPU architecture
+- [ ] Reuse editable builds with separate build directories per toolchain, backend and GPU target
+- [ ] Verify `uv sync` and import `vlasolver._core` outside the checkout without HighFive
+      or HDF5 development packages. Check runtime lookup of shared libraries
+
+- [ ] Move h5py to the `io` extra. Test a base install without h5py and enable
+      `--extra io` for the HDF5 regression job
+
+**2.2 Native validation and container retirement**
+- [ ] Run GitHub Actions on Ubuntu. Cache the OpenMP dependency install by OS, architecture,
+      compiler version, dependency revisions and build flags. Test cold and warm builds
+- [ ] Build and import the Python module in CI. Install legacy dependencies separately
+      for regression tests and keep all nine cases running throughout the port
+- [ ] Verify native OpenMP passes all nine cases and native CUDA matches the Phase 1.3
+      baseline, including the two documented differences
+- [ ] Verify an external Kokkos install with HPC modules, import the extension and run
+      a smoke case on a compute node
+- [ ] After those checks pass, retire the image workflow, container recipes and Apptainer
+      launch commands in `dev.sh`, `run.sh` and the README. Document native replacements
+
+## Phase 3: Bindings and the first Python example
+
+**3.1 Bindings**
+- [ ] `initialize`, `finalize`, plus a `session()` context manager
+- [ ] `Grid` (shared spatial grid) and `Species` (m, q, T, velocity grid)
+- [ ] `Simulation` (one class, any species count) and the Python `Simulation` wrapper
+- [ ] `copy_in` / `copy_out` helpers, tested with a non-symmetric array (layout check)
+- [ ] Setters: `set_eta`, `set_eps`, `set_phi`, `set_f`
+- [ ] Getters: `get_phi`, `get_n`, etc. (returning copies)
+- [ ] Built-in hooks and Poisson solvers
+- [ ] Bind `compute_diagnostics()` and getters for named diagnostics and per-species fields
+- [ ] Expose read-only `step_index` and `time`. Release the GIL in C++ `step()` and `advance()`
+
+**3.2 Registered Python diagnostics (plan Section 4.2)**
+- [ ] Add `sim.add_diagnostic(callback, *, period, initial=False, final=False)`. Accept
+      functions and callable objects, reject invalid periods and preserve registration order
+- [ ] Dispatch initial callbacks after initialization. Implement `run(nsteps, finalize_output=False)`
+      using C++ `advance()` between due steps. Route Python `step()` and `advance()` through it
+- [ ] Compute derived fields once per due step, then invoke callbacks with the GIL held
+- [ ] Test periods 4 and 6 across split runs, shared step 12, aligned and off-period final
+      output, zero steps and one native advance with no callbacks
+- [ ] Run a custom NumPy diagnostic without h5py or a Python `Hook` subclass
+
+**3.3 Optional HDF5 output (plan Section 4.3)**
+- [ ] Implement callable `vlasolver.io.HDF5Writer`. Load h5py on construction and explain
+      how to install `vlasolver[io]` if missing
+- [ ] Copy only requested fields and process one distribution species at a time
+- [ ] Test zero-padded file names, `VTKHDF/CellData/<name>`, flat float64 arrays with ghosts,
+      C order on asymmetric data and config attribute round trips
+
+**3.4 Reserve room for multiple objects (no implementation yet)**
+- [ ] `object_id` view in `State`, all zeros
+- [ ] Keyword-only arguments on the per-object hooks
+- [ ] `SurfaceCharge` targets object 0 by default
+
+**3.5 First Python example**
+- [ ] `examples/sheath_kinetic/config.py` (dataclass)
+- [ ] Register the writer and progress logger in `examples/sheath_kinetic/main.py`
+- [ ] `plottings.py` reads the config and cross-checks the HDF5 attributes
+- [ ] Regression test runs the Python version and passes
+
+## Phase 4: Port the remaining examples
+
+- [ ] `cylinder`
+- [ ] `star`
+- [ ] `sheath`
+- [ ] `sheath_rough_wall`
+- [ ] `sheath_oml` (CSV read with numpy; registered Python diagnostics)
+- [ ] Move `advection` and `poisson` to `tests/cpp/`. Check error norms and convergence
+      in memory, replacing direct writer calls. Verify coverage before retiring HDF5 checks
+- [ ] Run Python example regressions and C++ convergence tests together in native CI
+- [ ] Remove legacy example mains, INI files, adapter, C++ writer and legacy build option
+- [ ] Remove HighFive, native HDF5 and INIReader dependencies from CMake and CI
+
+## Phase 5: Distribution (first pass)
+
+- [ ] Test and document uv and pip source installs for OpenMP, CUDA and external Kokkos
+      packages, including compiler requirements and separate package prefixes
+- [ ] Install `vlasolverConfig.cmake`
+- [ ] README with a minimal callback example, optional `[io]` install and a verified native `srun python main.py` workflow
+
+## Later (not part of this effort)
+
+- [ ] Python `Hook` subclasses (trampoline)
+- [ ] Expression strings (tier 2)
+- [ ] C++ plugins (tier 3)
+- [ ] Spack package and CPU wheels
+- [ ] Multiple objects
+- [ ] AMR and multi-GPU (deferred; keep the design from blocking them, plan Section 8)

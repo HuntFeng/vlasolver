@@ -21,11 +21,9 @@ def ion_ic(vx, vy, phi, cfg):
     return np.where(vy <= cutoff, f, 0.0)
 
 
-def initialize_particles(sim, cfg, phi, plasma, *, absorbing=True, rough=False):
+def initialize_particles(sim, cfg, phi, plasma, *, rough=False):
     g = cfg.ngc
     sim.add(bc.ZeroInflow("y_low"))
-    if absorbing:
-        sim.add(bc.AbsorbingWall())
     for index, distribution in enumerate((electron_ic, ion_ic)):
         vx, vy = sim.grid.velocity_centers(sim.species[index])
         f = np.zeros(sim.grid.shape)

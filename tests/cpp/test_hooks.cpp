@@ -217,6 +217,35 @@ void test_surface_charge() {
     check(host(s.jump_a)(3, 5) == 1 && host(s.jump_b)(3, 5) == 7, "preserve other objects' jumps");
     check(host(s.jump_a)(0, 0) == 0 && host(s.jump_b)(0, 0) == -2, "publish to object zero ghosts");
 }
+
+void test_dielectric_charge() {
+    State s(Grid({6, 6, 2, 2}, 2, {0, 0}, {6, 6}), 1, ElectronModel::Kinetic);
+    s.deposited = DielectricCharge::Field("dq", 10, 10);
+    DielectricCharge::Field area("area", 10, 10);
+    auto weights = host(area);
+    weights(3, 3) = 1.;
+    weights(4, 3) = 3.;
+    Kokkos::deep_copy(area, weights);
+    for (bool uniform : {false, true}) {
+        DielectricCharge charge(0, area, 4., 2., uniform);
+        auto dq = host(s.deposited);
+        dq(3, 3) = -1.;
+        dq(4, 3) = 9.;
+        Kokkos::deep_copy(s.deposited, dq);
+        for (int k = 0; k < 3; ++k) {
+            bc::AbsorbingWall().apply(s);
+            charge.publish(s);
+        }
+        check(host(s.jump_b)(3, 3) == -2., "BC refresh must not deposit");
+        charge.apply(s);
+        charge.apply(s); // no more transport
+        charge.publish(s);
+        auto sigma = host(charge.density());
+        check(sigma(3, 3) == (uniform ? 4. : 1.), "area-weighted density");
+        check(sigma(3, 3) + 3.*sigma(4, 3) == 16., "conserve signed net charge");
+        check(host(s.jump_b)(4, 4) == -sigma(4, 3), "extend jump across cut edge");
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -228,6 +257,7 @@ int main(int argc, char** argv) {
         test_potential_bc();
         test_compute_diagnostics();
         test_surface_charge();
+        test_dielectric_charge();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

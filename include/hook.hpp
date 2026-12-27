@@ -10,6 +10,7 @@
  */
 enum class Stage {
     Setup,          // once in Simulation::initialize(): geometry, permittivity, initial f/phi
+    AfterTransport, // after each spatial half-step only
     ParticleBC,     // after every PFC sub-step, before the IB extrapolation (3x per step)
     PotentialBC,    // once before each field solve: fill state.poisson_bc_map
     JumpConditions, // once before each field solve: fill state.jump_a / jump_b

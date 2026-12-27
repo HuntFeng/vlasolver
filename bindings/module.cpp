@@ -152,6 +152,7 @@ void bind_hooks(nb::module_& m) {
     nb::enum_<PoissonBCType>(m, "Boundary")
         .value("dirichlet", Dirichlet).value("neumann", Neumann)
         .value("periodic", Periodic).value("symmetric", Symmetric);
+    m.attr("_interior") = int(None);
     nb::class_<PoissonBCPair>(m, "BoundaryValue").def(nb::init<PoissonBCType, double>());
     nb::class_<bc::PotentialBC, Hook>(m, "PotentialBC")
         .def(nb::new_([](PoissonBCPair xl, PoissonBCPair xh, PoissonBCPair yl, PoissonBCPair yh,
@@ -159,18 +160,6 @@ void bind_hooks(nb::module_& m) {
             return new bc::PotentialBC({xl, xh, yl, yh, fixed, value, bottom});
         }))
         .def("set_object_value", &bc::PotentialBC::set_object_value);
-    nb::class_<QuarterDomain, Hook>(m, "QuarterDomain")
-        .def(nb::new_([](int sp, Input right, Input top) {
-            require_runtime();
-            auto profile = [](Input a) {
-                if (a.ndim() != 4)
-                    throw nb::value_error("Expected a 4D inflow profile");
-                QuarterDomain::Profile p("inflow", a.shape(0), a.shape(1), a.shape(2), a.shape(3));
-                copy_in(p, a);
-                return p;
-            };
-            return managed<QuarterDomain>(sp, profile(right), profile(top));
-        }), "species"_a, "right"_a, "top"_a);
     nb::class_<CylinderCharge, Hook>(m, "CylinderCharge")
         .def(nb::new_([](double radius, double sigma, int bins) {
             return managed<CylinderCharge>(radius, sigma, bins);
@@ -288,6 +277,66 @@ NB_MODULE(_core, m) {
         .def_prop_rw("dt", [](Sim& s) { return s.state().dt; }, [](Sim& s, double dt) { s.state().dt = dt; })
         .def_prop_ro("step_index", [](Sim& s) { return s.state().step; })
         .def_prop_ro("time", [](Sim& s) { return s.state().time; })
+        .def("_set_faces", [](Sim& s, int sp, std::array<std::string, 4> kinds, nb::list profiles) {
+            using Faces = bc::ParticleFaces;
+            auto hook = std::make_shared<Faces>(checked_species(s.state(), sp));
+            auto [nx, ny, nu, nv] = s.state().grid.ncells;
+            int g = s.state().grid.ngc;
+            if (nb::len(profiles) != 4)
+                throw nb::value_error("Expected four faces");
+            for (int k = 0; k < 4; ++k) {
+                auto& kind = hook->kinds[k];
+                if (kinds[k] == "open") kind = Faces::Open;
+                else if (kinds[k] == "absorbing") kind = Faces::Absorbing;
+                else if (kinds[k] == "periodic") kind = Faces::Wrap;
+                else if (kinds[k] == "reflecting") {
+                    if ((k < 2 ? nx : ny) < 3*g)
+                        throw nb::value_error("Reflection needs at least ngc interior cells");
+                    kind = Faces::Reflecting;
+                } else if (kinds[k] == "injecting") {
+                    kind = Faces::Injecting;
+                    hook->profiles[k] = Kokkos::View<double****>("profile", k < 2 ? g : nx,
+                                                                 k < 2 ? ny : g, nu-2*g, nv-2*g);
+                    copy_in(hook->profiles[k], nb::cast<Input>(profiles[k]));
+                } else throw nb::value_error("Unknown particle condition");
+            }
+            s.add_hook(Stage::ParticleBC, hook);
+        })
+        .def("_potential_map", [](Sim& s, Input kinds, Input values) {
+            auto map = s.state().poisson_bc_map;
+            validate_shape(map, kinds);
+            validate_shape(map, values);
+            auto h = Kokkos::create_mirror_view(map);
+            for (int i = 0; i < h.extent_int(0); ++i)
+                for (int j = 0; j < h.extent_int(1); ++j) {
+                    int k = i * h.extent_int(1) + j;
+                    h(i, j) = PoissonBCPair(static_cast<PoissonBCType>(int(kinds.data()[k])), values.data()[k]);
+                }
+            Kokkos::deep_copy(map, h);
+        })
+        .def("_owners", [](Sim& s, Input ids) {
+            auto owner = s.state().object_id;
+            validate_shape(owner, ids);
+            auto h = Kokkos::create_mirror_view(owner);
+            for (int i = 0; i < h.extent_int(0); ++i)
+                for (int j = 0; j < h.extent_int(1); ++j)
+                    h(i,j) = int(ids.data()[i*h.extent_int(1)+j]);
+            Kokkos::deep_copy(owner, h);
+        })
+        .def("_dielectric", [](Sim& s, int id, Input weights, double initial, bool uniform) {
+            auto& state = s.state();
+            int nx = state.grid.ncells[0], ny = state.grid.ncells[1];
+            if (!state.deposited.data())
+                state.deposited = DielectricCharge::Field("deposited", nx, ny);
+            DielectricCharge::Field area("area", nx, ny);
+            copy_in(area, weights);
+            double total = 0.;
+            for (size_t i = 0; i < weights.size(); ++i) total += weights.data()[i];
+            auto charge = std::make_shared<DielectricCharge>(id, area, total, initial, uniform);
+            s.add_hook(Stage::AfterTransport, charge);
+            s.add_hook(Stage::JumpConditions, make_hook([charge](State& st) { charge->publish(st); }));
+            state.diagnostics["sigma_" + std::to_string(id)] = charge->density();
+        })
         .def("set_surface", [](Sim& s, Input a) { copy_in(s.state().eta, a); },
              "surface"_a.noconvert(), nb::call_policy<NumpyFields>())
         .def("set_potential", [](Sim& s, Input a) { copy_in(s.state().phi, a); },
@@ -328,22 +377,20 @@ NB_MODULE(_core, m) {
                 names.push_back(name);
             return names;
         })
-        .def("add", [](Sim& s, std::shared_ptr<Hook> hook, bool deposit_at_solve) {
+        .def("add", [](Sim& s, std::shared_ptr<Hook> hook) {
             if (s.initialized())
                 throw std::runtime_error("Register hooks before initialization");
             if (auto* charge = dynamic_cast<SurfaceCharge*>(hook.get())) {
                 s.add_hook(Stage::JumpConditions, charge->jump_conditions());
-                // Publish the previous charge before sampling the initial or half-step flux.
-                s.add_hook(deposit_at_solve ? Stage::JumpConditions : Stage::StepEnd, hook);
-            } else if (deposit_at_solve)
-                throw nb::value_error("deposit_at_solve requires SurfaceCharge");
-            else if (dynamic_cast<CylinderCharge*>(hook.get()))
-                s.add_hook(Stage::JumpConditions, hook);
-            else if (dynamic_cast<bc::PotentialBC*>(hook.get()))
+                s.add_hook(Stage::StepEnd, hook);
+            } else if (auto cylinder = std::dynamic_pointer_cast<CylinderCharge>(hook)) {
+                s.add_hook(Stage::JumpConditions, make_hook([cylinder](State& st) { cylinder->publish(st); }));
+                s.add_hook(Stage::StepEnd, hook);
+            } else if (dynamic_cast<bc::PotentialBC*>(hook.get()))
                 s.add_hook(Stage::PotentialBC, hook);
             else
                 s.add_hook(Stage::ParticleBC, hook);
-        }, "hook"_a, nb::kw_only(), "deposit_at_solve"_a = false)
+        }, "hook"_a)
         .def("set_poisson_solver", [](Sim& s, const Solver& config) {
             if (s.initialized())
                 throw std::runtime_error("Set the solver before initialization");

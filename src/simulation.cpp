@@ -43,6 +43,7 @@ void Simulation::step() {
     const double dt = state_.dt;
 
     vlasov_.space_update(dt / 2.0);
+    run(Stage::AfterTransport);
     apply_particle_bc();
     vlasov_.compute_charge_density();
     solve_fields();
@@ -51,6 +52,7 @@ void Simulation::step() {
     apply_particle_bc();
 
     vlasov_.space_update(dt / 2.0);
+    run(Stage::AfterTransport);
     apply_particle_bc();
     vlasov_.compute_charge_density();
 

@@ -47,13 +47,19 @@ class Diagnostic:
                      n=grid.n, nx=nx, ny=ny, nvx=nvx, nvy=nvy, ngc=grid.ngc,
                      origin=grid.origin, size=grid.size)
         densities = {"n" + s.name: i for i, s in enumerate(sim.species)}
+        for short, long in [("ne", "electron"), ("ni", "ion")]:
+            if "n" + long in densities:
+                densities.setdefault(short, densities["n" + long])
         distributions = {"f" + s.name: i for i, s in enumerate(sim.species)}
         arrays = {}
         requested_f = []
         for name in self.fields:
             if name in self.derived:
                 continue
-            if name in distributions:
+            if name == "sigma" and sim._charge:
+                for dataset, _ in sim._charge.values():
+                    arrays[dataset] = sim.get_diagnostic(dataset)
+            elif name in distributions:
                 requested_f.append(name)
             elif name in densities:
                 arrays[name] = sim.get_n(densities[name])

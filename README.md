@@ -63,13 +63,12 @@ import vlasolver as vls
 
 with vls.session():
     grid = vls.Grid(n=(8, 9, 4, 6), ngc=3, origin=(0, 0), size=(1, 1))
-    ion = vls.Species("i", m=1, q=1, T=1, v_origin=(-2, -3), v_size=(4, 6))
+    ion = vls.Species("i", m=1, q=1, T=1, v_origin=(-2, -3), v_size=(4, 6),
+                      boundary_conditions={"x": "periodic", "y": "periodic"})
     sim = vls.Simulation(grid, [ion])
     sim.dt = 0.001
     sim.set_surface(np.ones(grid.shape[:2]))
     sim.set_f(0, np.full(grid.shape, 1 / 24))
-    sim.add(vls.bc.Periodic(axis=0))
-    sim.add(vls.bc.Periodic(axis=1))
 
     def report_density(state):
         g = state.grid.ngc
@@ -86,9 +85,73 @@ with vls.session():
   `grid.shape` includes ghost cells on both sides of each axis.
 - Species indices start at zero. Use `grid.velocity_centers(ion)` for interior
   velocity coordinates, or pass `ghosts=True` for the full velocity grid.
-- For a self-consistent field, add `vls.bc.Potential` and call
+- For a self-consistent field, set `grid` boundary conditions and call
   `sim.set_poisson_solver(vls.Poisson1stOrder())` before initialization.
   [Star](examples/star/main.py) uses the second-order solver.
+
+### Boundary conditions
+
+Use `boundary_conditions` on the grid for the potential and on each species
+for its distribution. Specify both faces with `x` or `y`, or use `x_low`,
+`x_high`, `y_low` and `y_high`. Periodic faces must be paired. An axis and
+one of its faces cannot appear together.
+
+```python
+from vlasolver import bc
+
+grid = vls.Grid(number_of_cells=(32, 64, 16, 16), lower_bound=(0., 0.),
+                upper_bound=(1., 2.), boundary_conditions={
+                    "x": "periodic", "y_low": "neumann",
+                    "y_high": bc.Dirichlet(lambda x, y, t: -2*np.sin(t)),
+                })
+ion = vls.Species("i", 1., 1., 1., (-4., -4.), (8., 8.), boundary_conditions={
+    "x": "periodic", "y_low": "absorbing",
+    "y_high": bc.Injecting(lambda x, y, vx, vy: np.exp(-vx**2 - vy**2)),
+})
+wall = vls.ImmersedObject(
+    geometry=lambda x, y: y - 0.25,
+    potential_bc=bc.Dielectric(permittivity=4., surface_charge=bc.LocalCharge(0.)),
+    particle_bc=bc.Absorbing(),
+)
+sim = vls.Simulation(grid, [ion], objects=[wall])
+sim.set_poisson_solver(vls.Poisson1stOrder(omega=1.))
+sim.add_diagnostic(vls.Diagnostic(fields=["phi", "ni", "sigma"], period=10))
+sim.initialize()
+sigma = sim.get_surface_charge(wall)
+```
+
+Run this setup inside `vls.session()`. Two counts in `number_of_cells` give
+one bin per velocity axis. For kinetic calculations supply all four counts.
+The default ghost width is three.
+
+* Grid faces default to zero Neumann. `bc.Neumann(gradient)` specifies
+  $\partial\phi/\partial x$ or $\partial\phi/\partial y$ in potential per
+  length, with the positive coordinate direction on both faces. Use
+  `"symmetric"` for even reflection across an edge. `"dirichlet"` fixes zero.
+* `bc.Dirichlet(value)` accepts a scalar, a full spatial array, a ghost
+  slab, a tangential vector including ghosts, or a function of `(x, y)` or
+  `(x, y, t)`. Coordinates are ghost cell centers. Static profiles run once.
+  Timed profiles run at initialization and at each step midpoint.
+* In a species dictionary, unspecified faces are open. `"open"` copies
+  the nearest interior distribution. `"absorbing"` zeros incoming particles.
+  `"reflecting"` reverses normal velocity on a symmetric velocity grid.
+  Injection replaces incoming particles only. Its array or setup function
+  must broadcast to the face slab with spatial ghosts and interior velocities.
+  At a corner, an injecting face takes precedence over a mirror and the x
+  reservoir wins when two reservoirs meet.
+* A level set is positive in plasma and negative in solid. Supply an array
+  including ghosts or a function of `(x, y)`. Use `bc.Dirichlet(-5.)` for a
+  fixed wall. Fixed walls extend into the bottom ghost rows where they
+  intersect `y_low`. The particle condition can be `bc.Absorbing()` or a
+  mapping from each species name to that condition.
+* Dielectrics integrate signed particle flux during spatial transport.
+  Surface area per unit depth is estimated by projecting exposed grid
+  faces onto the local tangent. `bc.UniformCharge(sigma0)` returns a scalar
+  density averaged over this area and allows the potential to vary.
+  `bc.LocalCharge(sigma0)` returns a spatial array sampled in solid cells
+  adjacent to plasma, zero elsewhere. The interface must be resolved
+  inside the domain. The `sigma` diagnostic writes one spatial dataset per
+  dielectric, named `sigma_0`, `sigma_1`, etc. using indices in `sim.objects`.
 
 ### Initialize spatial fields
 

@@ -26,9 +26,8 @@ beside the snapshots.
 For a 20-step smoke test, append `--ci` to both commands. This uses a small
 grid and writes to `data/ci/sheath_kinetic`.
 
-The wall publishes its previous charge before each field solve. Registering
-`SurfaceCharge` with `deposit_at_solve=True` samples the initial and half-step
-flux for the next solve.
+The wall integrates the net particle charge crossing its surface during each
+spatial half-step. Each field solve uses the latest uniform charge density.
 
 ## Results
 

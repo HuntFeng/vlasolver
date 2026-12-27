@@ -5,7 +5,9 @@ from dataclasses import dataclass
 import gc
 from operator import index
 
-from . import _core
+import numpy as np
+
+from . import _core, bc
 from .diagnostic import Diagnostic, _validate_period
 
 
@@ -36,6 +38,10 @@ class Species:
     T: float
     v_origin: tuple[float, float]
     v_size: tuple[float, float]
+    boundary_conditions: dict | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "boundary_conditions", bc._faces(self.boundary_conditions, bc._PARTICLE))
 
 
 class Simulation:
@@ -46,7 +52,7 @@ class Simulation:
     independent C-order NumPy arrays. Species indices start at zero.
     """
 
-    def __init__(self, grid, species, electrons="kinetic"):
+    def __init__(self, grid, species, electrons="kinetic", *, objects=()):
         models = {
             "kinetic": _core.ElectronModel.Kinetic,
             "boltzmann": _core.ElectronModel.Boltzmann,
@@ -55,8 +61,17 @@ class Simulation:
             raise ValueError("electrons must be 'kinetic' or 'boltzmann'")
         self.grid = grid
         self.species = tuple(species)
+        self.objects = tuple(objects)
+        if len(set(self.objects)) != len(self.objects):
+            raise ValueError("Duplicate immersed object")
+        self._charge = {}
+        self._potential = None
+        self._initialized = False
         self._diagnostics = []
         self._sim = _core.Simulation(grid, len(self.species), models[electrons.lower()])
+        self._sim.set_surface(np.ones(grid.shape[:2]))
+        if self.objects:
+            self.add(bc.AbsorbingWall())
         for i, s in enumerate(self.species):
             self._sim.set_species(i, s.name, s.m, s.q, s.T, s.v_origin, s.v_size)
 
@@ -86,8 +101,26 @@ class Simulation:
             for callback in due:
                 callback(self)
 
+    def get_surface_charge(self, wall):
+        """Return one uniform density or a spatial copy of local surface densities."""
+        name, area = self._charge[wall]
+        sigma = self.get_diagnostic(name)
+        if isinstance(wall.potential_bc.surface_charge, bc.UniformCharge):
+            return float(sigma[area > 0][0])
+        return sigma
+
     def initialize(self):
+        if self._initialized:
+            raise RuntimeError("Simulation already initialized")
+        for i, species in enumerate(self.species):
+            if species.boundary_conditions is not None:
+                bc._particles(self, i, species)
+        potential = bc._PotentialMap(self)
+        potential.refresh(self, self.time)
+        if potential.dynamic:
+            self._potential = potential
         self._sim.initialize()
+        self._initialized = True
         self._dispatch([cb for cb, _, initial, _ in self._diagnostics if initial])
 
     def run(self, nsteps, *, finalize_output=True):
@@ -102,7 +135,12 @@ class Simulation:
             for _, period, _, _ in self._diagnostics:
                 if period is not None:
                     end = min(end, start + period - start % period)
-            self._sim.advance(end - start)
+            if self._potential is not None:
+                for _ in range(end - start):
+                    self._potential.refresh(self, self.time + self.dt / 2)
+                    self._sim.advance(1)
+            else:
+                self._sim.advance(end - start)
             at_final = finalize_output and end == stop
             self._dispatch([
                 cb for cb, period, _, final in self._diagnostics

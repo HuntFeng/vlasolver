@@ -1,6 +1,7 @@
 """Vlasolver plasma simulation tools."""
 
 from . import bc
+from .bc import ImmersedObject
 from ._core import (
     CylinderCharge,
     Poisson1stOrder,

@@ -1801,22 +1801,12 @@ class Poisson2ndOrderImpl {
                     emit(base, row_idx, row_idx, 1.0);
                     rhs(row_idx) = bc_map.val;
                 } else if (bc_map.type == PoissonBCType::Neumann) {
-                    if (i < ngc) {
-                        emit(emit(base, row_idx, row_idx, -1.0), row_idx, index(i + 1, j), 1.0);
-                        rhs(row_idx) = bc_map.val;
-                    } else if (i >= nx - ngc) {
-                        emit(emit(base, row_idx, row_idx, -1.0), row_idx, index(i - 1, j), 1.0);
-                        rhs(row_idx) = -bc_map.val;
-                    } else if (j < ngc) {
-                        emit(emit(base, row_idx, row_idx, -1.0), row_idx, index(i, j + 1), 1.0);
-                        rhs(row_idx) = bc_map.val;
-                    } else if (j >= ny - ngc) {
-                        emit(emit(base, row_idx, row_idx, -1.0), row_idx, index(i, j - 1), 1.0);
-                        rhs(row_idx) = -bc_map.val;
-                    } else {
-                        Kokkos::printf("Neumann BC can only be applied at ghost cells");
-                        Kokkos::abort("Terminated");
-                    }
+                    // Positive coordinate derivative, in potential per unit length.
+                    const bool x = i < ngc || i >= nx - ngc;
+                    const int delta = (x ? i : j) < ngc ? 1 : -1;
+                    const int source = x ? index(i + delta, j) : index(i, j + delta);
+                    emit(emit(base, row_idx, row_idx, -1.0), row_idx, source, 1.0);
+                    rhs(row_idx) = delta * (x ? dx : dy) * bc_map.val;
                 } else if (bc_map.type == PoissonBCType::Symmetric) {
                     // even reflection about the domain edge(s): phi(ghost) - phi(image) = 0
                     int mi = (i < ngc) ? 2 * ngc - 1 - i : (i >= nx - ngc) ? 2 * (nx - ngc) - 1 - i : i;
@@ -1828,22 +1818,11 @@ class Poisson2ndOrderImpl {
                     emit(emit(base, row_idx, row_idx, 1.0), row_idx, index(mi, mj), -1.0);
                     rhs(row_idx) = 0.0;
                 } else if (bc_map.type == PoissonBCType::Periodic) {
-                    if (i < ngc) {
-                        emit(emit(base, row_idx, row_idx, 1.0), row_idx, index(nx - 2 * ngc + i, j), -1.0);
-                        rhs(row_idx) = 0.0;
-                    } else if (i >= nx - ngc) {
-                        emit(emit(base, row_idx, row_idx, 1.0), row_idx, index(i - nx + ngc, j), -1.0);
-                        rhs(row_idx) = 0.0;
-                    } else if (j < ngc) {
-                        emit(emit(base, row_idx, row_idx, 1.0), row_idx, index(i, ny - 2 * ngc + j), -1.0);
-                        rhs(row_idx) = 0.0;
-                    } else if (j >= ny - ngc) {
-                        emit(emit(base, row_idx, row_idx, 1.0), row_idx, index(i, j - nx + ngc), -1.0);
-                        rhs(row_idx) = 0.0;
-                    } else {
-                        Kokkos::printf("Periodic BC can only be applied at ghost cells");
-                        Kokkos::abort("Terminated");
-                    }
+                    const bool x = i < ngc || i >= nx - ngc;
+                    const int n = (x ? nx : ny) - 2 * ngc;
+                    const int src = ngc + ((x ? i : j) + n - ngc % n) % n;
+                    emit(emit(base, row_idx, row_idx, 1.0), row_idx, x ? index(src, j) : index(i, src), -1.0);
+                    rhs(row_idx) = 0.0;
                 } else {
                     double eta       = eta_field(i, j);
                     double eta_l     = eta_field(i - 1, j);
@@ -1956,8 +1935,7 @@ class Poisson2ndOrderImpl {
     void construct_rhs() {
         // Runs after construct_matrix, which already set rhs for BC rows and
         // subtracted the M_inv_d contribution on cut cells. Here we add the source
-        // term (-rho) on interior rows and (idempotently) re-set the BC rows. rhs
-        // must NOT be re-zeroed.
+        // term (-rho) only on interior rows, preserving signed boundary data.
         auto rho            = state.rho;
         auto poisson_bc_map = state.poisson_bc_map;
         Kokkos::parallel_for(
@@ -1965,8 +1943,6 @@ class Poisson2ndOrderImpl {
                 PoissonBCPair bc_map = poisson_bc_map(i, j);
                 if (bc_map.type == PoissonBCType::None)
                     rhs(index(i, j)) -= rho(i, j);
-                else
-                    rhs(index(i, j)) = bc_map.val;
             });
     }
 

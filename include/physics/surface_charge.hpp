@@ -20,3 +20,20 @@ class SurfaceCharge : public Hook {
     static constexpr int target_object = 0;
     std::shared_ptr<double> sigma_;
 };
+
+/** Charge density on solid cells adjacent to plasma. Area is surface
+ * length per unit depth. The simulation owns a separate hook per object. */
+class DielectricCharge : public Hook {
+  public:
+    using Field = Kokkos::View<double**>;
+    DielectricCharge(int id, Field area, double total, double initial, bool uniform);
+    void apply(State& s) override;
+    void publish(State& s) const;
+    Field density() const { return sigma_; }
+
+  private:
+    int id_;
+    Field area_, sigma_;
+    double total_;
+    bool uniform_;
+};

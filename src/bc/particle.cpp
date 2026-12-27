@@ -179,3 +179,46 @@ void ElectronInflowScale::apply(State& s) {
 }
 
 } // namespace bc
+
+void bc::ParticleFaces::apply(State& s) {
+    const int sp = sp_, g = s.grid.ngc;
+    detail::check_species(sp, s.nspecies);
+    const auto p = s.species_h(sp);
+    auto [nx, ny, nvx, nvy] = s.grid.ncells;
+    auto f = s.f;
+    auto kind = kinds;
+    auto profile = profiles;
+    // Enumerate each ghost once. Both coordinates map directly to the
+    // interior, so corners never depend on the order of parallel writes.
+    Kokkos::parallel_for("ParticleFaces",
+        Kokkos::MDRangePolicy({0, 0, g, g}, {nx + ny - 2*g, 2*g, nvx-g, nvy-g}),
+        KOKKOS_LAMBDA(int t, int k, int u, int v) {
+            const int i = t < ny ? (k < g ? k : nx - 2*g + k) : g + t - ny;
+            const int j = t < ny ? t : (k < g ? k : ny - 2*g + k);
+            const int x = i < g ? 0 : i >= nx-g ? 1 : -1;
+            const int y = j < g ? 2 : j >= ny-g ? 3 : -1;
+            auto image = [&](int a, int n, int face) {
+                if (face < 0) return a;
+                if (kind[face] == Wrap)
+                    return g + (a + n - g % n) % n;
+                if (kind[face] == Reflecting)
+                    return a < g ? 2*g-1-a : 2*(n+g)-1-a;
+                return a < g ? g : n+g-1;
+            };
+            const int ii = image(i, nx-2*g, x), jj = image(j, ny-2*g, y);
+            const int uu = x >= 0 && kind[x] == Reflecting ? nvx-1-u : u;
+            const int vv = y >= 0 && kind[y] == Reflecting ? nvy-1-v : v;
+            // A reservoir owns its corner with a mirror. X wins between reservoirs.
+            const int face = x >= 0 && (kind[x] == Injecting || kind[x] == Absorbing) ? x : y;
+            double value = f(ii, jj, uu, vv, sp);
+            if (face >= 0 && (kind[face] == Injecting || kind[face] == Absorbing)) {
+                const double speed = face < 2 ? p.vx(u, g) : p.vy(v, g);
+                if (face % 2 ? speed < 0 : speed > 0) {
+                    const int a = face == 1 ? i-nx+g : x >= 0 && kind[x] == Wrap ? ii : i;
+                    const int b = face == 3 ? j-ny+g : y >= 0 && kind[y] == Wrap ? jj : j;
+                    value = kind[face] == Absorbing ? 0. : profile[face](a, b, u-g, v-g);
+                }
+            }
+            f(i, j, u, v, sp) = value;
+        });
+}

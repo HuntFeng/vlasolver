@@ -18,20 +18,18 @@ def run(ci):
         n = (160, 50, 120, 50)
         total_steps, diag_steps = 300, 3
         path = "data/cylinder"
-    grid = vls.Grid(n=n, ngc=3, origin=(0., 0.), size=(1., 0.5))
-    ion = vls.Species("i", 1., 1., 1., (-5., -7.), (20., 14.))
-    sim = vls.Simulation(grid, [ion], electrons="boltzmann")
-    g = grid.ngc
-    surface = cylinder(*grid.centers())
-    sim.set_surface(surface)
-    sim.set_permittivity(plus=np.ones_like(surface), minus=np.full_like(surface, 1000.))
-    vx, vy = grid.velocity_centers(ion)
-    left = np.zeros((g, *grid.shape[1:]))
-    left[:, :, g:-g, g:-g] = np.where(vx > 0, np.exp(-(vx - 5)**2) * np.exp(-vy**2), 0.)
-    sim.add(bc.PrescribedInflow("x_low", 0, left))
-    sim.add(bc.ZeroInflow("x_high"))
-    sim.add(bc.ReflectingY())
-    sim.add(bc.Potential(x_low="dirichlet", object_value=-20 / 0.3))
+    grid = vls.Grid(n=n, ngc=3, origin=(0., 0.), size=(1., 0.5),
+                    boundary_conditions={"x_low": "dirichlet", "x_high": "neumann", "y": "neumann"})
+
+    def reservoir(x, y, vx, vy):
+        return np.exp(-(vx - 5)**2) * np.exp(-vy**2)
+
+    ion = vls.Species("i", 1., 1., 1., (-5., -7.), (20., 14.), boundary_conditions={
+        "x_low": bc.Injecting(reservoir), "x_high": "absorbing", "y": "reflecting",
+    })
+    wall = vls.ImmersedObject(cylinder, bc.Dirichlet(-20 / 0.3), bc.Absorbing())
+    sim = vls.Simulation(grid, [ion], electrons="boltzmann", objects=[wall])
+    sim.set_permittivity(plus=np.ones(grid.shape[:2]), minus=np.full(grid.shape[:2], 1000.))
     sim.set_poisson_solver(vls.Poisson1stOrder())
     sim.dt = 5e-4
     sim.add_diagnostic(vls.Diagnostic(

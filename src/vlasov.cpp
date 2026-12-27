@@ -914,6 +914,8 @@ void Vlasolver::pfc_update(double dt, int axis, int sp) const {
     auto [nx, ny, nvx, nvy] = grid.ncells;
     int ngc                 = grid.ngc;
     const bool spatial      = axis < 2;
+    auto deposited = state.deposited;
+    const double charge = p.q * p.dvx * p.dvy * grid.dx * grid.dy;
 
     if (spatial && n_ghost > 0) {
         double v0   = (axis == 0) ? p.vx0 : p.vy0;
@@ -1069,6 +1071,14 @@ void Vlasolver::pfc_update(double dt, int axis, int sp) const {
             double flux_l    = FL(c - 1) + alpha(c - 1) * DF(c - 1);
             double flux_r    = FL(c) + alpha(c) * DF(c);
             df(i, j, iv, jv) = flux_l - flux_r;
+            // PFC fluxes already integrate over the substep. Use the very same
+            // limited flux on both sides, including any return from the solid.
+            if (spatial && deposited.data()) {
+                if (type(c - 1) == IB_GHOST)
+                    Kokkos::atomic_add(&deposited(i - (axis == 0), j - (axis == 1)), -charge * flux_l);
+                if (type(c + 1) == IB_GHOST)
+                    Kokkos::atomic_add(&deposited(i + (axis == 0), j + (axis == 1)), charge * flux_r);
+            }
         });
 
     // Diagnostic guard, see pfc_update_deprecated()

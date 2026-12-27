@@ -1,58 +1,6 @@
 #include "physics/cylinder.hpp"
 #include <stdexcept>
 
-QuarterDomain::QuarterDomain(int species, Profile right, Profile top)
-    : species_(species), right_(right), top_(top) {}
-
-void QuarterDomain::setup(State& s) {
-    auto [nx, ny, nvx, nvy] = s.grid.ncells;
-    const int g = s.grid.ngc;
-    if (species_ < 0 || species_ >= s.nspecies || nx < 3 * g || ny < 3 * g)
-        throw std::invalid_argument("Invalid quarter domain species or grid");
-    auto matches = [=](const Profile& p, int x, int y) {
-        return p.extent_int(0) == x && p.extent_int(1) == y &&
-               p.extent_int(2) == nvx - 2 * g && p.extent_int(3) == nvy - 2 * g;
-    };
-    if (!matches(right_, g, ny) || !matches(top_, nx, g))
-        throw std::invalid_argument("Quarter domain profiles need spatial ghosts and interior velocities");
-    auto map = s.poisson_bc_map;
-    auto phi = s.phi;
-    Kokkos::parallel_for("QuarterDomain::potential", Kokkos::MDRangePolicy({0, 0}, {nx, ny}),
-        KOKKOS_LAMBDA(int i, int j) {
-            if (i >= nx - g || j >= ny - g)
-                map(i, j) = PoissonBCPair(Dirichlet, phi(i, j));
-            else if (i < g || j < g)
-                map(i, j) = PoissonBCPair(Symmetric);
-            else
-                map(i, j) = PoissonBCPair(None);
-        });
-}
-
-void QuarterDomain::apply(State& s) {
-    auto [nx, ny, nvx, nvy] = s.grid.ncells;
-    const int g = s.grid.ngc, sp = species_;
-    auto p = s.species_h(sp);
-    auto f = s.f;
-    auto right = right_, top = top_;
-    Kokkos::parallel_for("QuarterDomain::particles",
-        Kokkos::MDRangePolicy({0, 0, g, g}, {nx, ny, nvx - g, nvy - g}),
-        KOKKOS_LAMBDA(int i, int j, int iv, int jv) {
-            bool high_x = i >= nx - g, high_y = j >= ny - g;
-            if (i >= g && j >= g && !high_x && !high_y)
-                return;
-            // The right face owns the upper right corner. Read only interior cells.
-            if (high_x && p.vx(iv, g) < 0.)
-                f(i, j, iv, jv, sp) = right(i - nx + g, j, iv - g, jv - g);
-            else if (!high_x && high_y && p.vy(jv, g) < 0.)
-                f(i, j, iv, jv, sp) = top(i, j - ny + g, iv - g, jv - g);
-            else {
-                int ii = high_x ? nx - g - 1 : (i < g ? 2 * g - 1 - i : i);
-                int jj = high_y ? ny - g - 1 : (j < g ? 2 * g - 1 - j : j);
-                f(i, j, iv, jv, sp) = f(ii, jj, i < g ? nvx - 1 - iv : iv, j < g ? nvy - 1 - jv : jv, sp);
-            }
-        });
-}
-
 CylinderCharge::CylinderCharge(double radius, double sigma0, int bins) : radius_(radius) {
     if (radius <= 0 || bins < 2)
         throw std::invalid_argument("CylinderCharge requires positive radius and at least two bins");
@@ -120,7 +68,12 @@ void CylinderCharge::apply(State& s) {
     for (int b = last + 1; b < bins; ++b)
         charge(b) = charge(last);
     Kokkos::deep_copy(sigma, charge);
+}
 
+void CylinderCharge::publish(State& s) const {
+    auto grid = s.grid;
+    auto sigma = sigma_;
+    const int nx = grid.ncells[0], ny = grid.ncells[1], bins = sigma.extent_int(0);
     auto jump = s.jump_b;
     Kokkos::parallel_for("CylinderCharge::jump", Kokkos::MDRangePolicy({0, 0}, {nx, ny}),
         KOKKOS_LAMBDA(int i, int j) {

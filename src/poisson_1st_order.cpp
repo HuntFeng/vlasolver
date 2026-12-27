@@ -80,6 +80,7 @@ class Poisson1stOrderImpl {
         auto& normal    = state.normal;
         auto& eta_field = state.eta;
         int ngc         = grid.ngc;
+        auto map = state.poisson_bc_map;
         int nx          = u.extent(0);
         int ny          = u.extent(1);
         auto [dx, dy]   = grid.spacing();
@@ -184,8 +185,23 @@ class Poisson1stOrderImpl {
 
                 // update potential field
                 double denom   = (eps_l + eps_r) / (dx * dx) + (eps_b + eps_t) / (dy * dy);
-                double average = (eps_l * u(i - 1, j) + eps_r * u(i + 1, j)) / (dx * dx) +
-                                 (eps_b * u(i, j - 1) + eps_t * u(i, j + 1)) / (dy * dy);
+                // Use the current red/black sweep's opposite colour at a
+                // Neumann edge. Lagging that sample a full sweep destabilizes SOR.
+                double l = u(i-1, j), r = u(i+1, j), bottom = u(i, j-1), top = u(i, j+1);
+                if (nx > 2*ngc+1) {
+                    if (i == ngc && map(i-1,j).type == Neumann)
+                        l = r - 2*dx*map(i-1,j).val;
+                    if (i == nx-ngc-1 && map(i+1,j).type == Neumann)
+                        r = l + 2*dx*map(i+1,j).val;
+                }
+                if (ny > 2*ngc+1) {
+                    if (j == ngc && map(i,j-1).type == Neumann)
+                        bottom = top - 2*dy*map(i,j-1).val;
+                    if (j == ny-ngc-1 && map(i,j+1).type == Neumann)
+                        top = bottom + 2*dy*map(i,j+1).val;
+                }
+                double average = (eps_l * l + eps_r * r) / (dx * dx) +
+                                 (eps_b * bottom + eps_t * top) / (dy * dy);
                 double Fx      = F_l + F_r;
                 double Fy      = F_b + F_t;
 

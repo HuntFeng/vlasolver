@@ -1,4 +1,5 @@
 import argparse
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -42,8 +43,6 @@ def initialize_particles(sim, x, y, phi, eta, wall):
                     row += sample(region, vx + a * dvx, vy + b * dvy)
             row *= (eta[region] > 0)[:, None, None] / 16
         sim.set_f(sp, f)
-        sim.add(bc.QuarterDomain(sp, right=sample(np.s_[-g:, :], vx, vy),
-                                    top=sample(np.s_[:, -g:], vx, vy)))
 
 
 def bound_density(sim):
@@ -71,25 +70,35 @@ def run(ci):
         n = (64, 64, 64, 64)
         total_steps, diag_steps = 2000, 20
         path = "data/sheath_oml"
-    grid = vls.Grid(n=n, ngc=3, origin=(0., 0.), size=(20., 20.))
-    species = []
-    for name, m, q in [("e", 1., -1.), ("i", 100., 1.)]:
-        vmax = 6 * np.sqrt(1 / m)
-        species.append(vls.Species(name, m, q, 1., (-vmax, -vmax), (2*vmax, 2*vmax)))
-    sim = vls.Simulation(grid, species)
-    x, y = grid.centers()
-    eta = x*x + y*y - RADIUS**2
-    sim.set_surface(eta)
-    sim.set_permittivity(plus=np.ones_like(eta), minus=np.full_like(eta, 5.))
     profile = Path(__file__).with_name("oml_init.csv")
     r, potential, slope = np.loadtxt(profile, delimiter=",", skiprows=1, unpack=True)
     if len(r) < 2 or not np.isclose(r[0], RADIUS) or np.any(np.diff(r) <= 0):
         raise ValueError("OML radii must increase from the cylinder surface")
-    phi = np.interp(np.sqrt(x*x + y*y), r, potential, right=0.)
+
+    def potential_at(x, y):
+        return np.interp(np.sqrt(x*x + y*y), r, potential, right=0.)
+
+    grid = vls.Grid(n=n, ngc=3, origin=(0., 0.), size=(20., 20.), boundary_conditions={
+        "x_low": "symmetric", "y_low": "symmetric",
+        "x_high": bc.Dirichlet(potential_at), "y_high": bc.Dirichlet(potential_at),
+    })
+    species = []
+    for name, m, q in [("e", 1., -1.), ("i", 100., 1.)]:
+        vmax = 6 * np.sqrt(1 / m)
+        p = vls.Species(name, m, q, 1., (-vmax, -vmax), (2*vmax, 2*vmax))
+        def inflow(x, y, vx, vy, particle=p):
+            return distribution(particle, x, y, vx, vy, potential_at(x, y), potential[0])
+        species.append(replace(p, boundary_conditions={
+            "x_low": "reflecting", "y_low": "reflecting",
+            "x_high": bc.Injecting(inflow), "y_high": bc.Injecting(inflow),
+        }))
+    x, y = grid.centers()
+    eta = x*x + y*y - RADIUS**2
+    dust = vls.ImmersedObject(eta, bc.Dielectric(5., bc.LocalCharge(-slope[0])), bc.Absorbing())
+    sim = vls.Simulation(grid, species, objects=[dust])
+    phi = potential_at(x, y)
     sim.set_potential(phi)
-    sim.add(bc.AbsorbingWall())
     initialize_particles(sim, x, y, phi, eta, potential[0])
-    sim.add(vls.CylinderCharge(radius=RADIUS, sigma0=-slope[0], bins=8))
     sim.set_poisson_solver(vls.Poisson2ndOrder())
     sim.dt = 0.05
     sim.add_diagnostic(vls.Diagnostic(

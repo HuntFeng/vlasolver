@@ -26,7 +26,7 @@ def run(cfg):
     phi = cfg.phi_w * np.exp(-y / cfg.shape_factor)
     sim.set_surface(np.broadcast_to(y + 1., sim.grid.shape[:2]).copy())
     sim.set_potential(np.broadcast_to(phi, sim.grid.shape[:2]).copy())
-    initialize_particles(sim, cfg, phi, np.ones_like(y, dtype=bool), absorbing=False)
+    initialize_particles(sim, cfg, phi, np.ones_like(y, dtype=bool))
     sim.add(bc.Potential(x="periodic", y_low=("dirichlet", cfg.phi_w), y_high="dirichlet"))
     sim.set_poisson_solver(vls.Poisson1stOrder())
     sim.add_diagnostic(vls.Diagnostic(

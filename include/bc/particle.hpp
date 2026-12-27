@@ -84,4 +84,16 @@ class ElectronInflowScale : public Hook {
     bool wall_cutoff_;
 };
 
+/** One species, in x-low, x-high, y-low, y-high order. */
+class ParticleFaces : public Hook {
+  public:
+    enum Kind { Open, Absorbing, Reflecting, Wrap, Injecting };
+    Kokkos::Array<Kind, 4> kinds;
+    Kokkos::Array<Kokkos::View<double****>, 4> profiles;
+    explicit ParticleFaces(int species) : sp_(species) {}
+    void apply(State& s) override;
+
+  private:
+    int sp_;
+};
 } // namespace bc

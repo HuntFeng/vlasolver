@@ -491,3 +491,230 @@ def test_writer_failure(tmp_path, action):
             else:
                 getattr(writer, action)()
     assert not list(tmp_path.glob("*.h5"))
+
+
+@pytest.mark.parametrize("solver", [vls.Poisson1stOrder, vls.Poisson2ndOrder])
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_gradient_sign_and_spacing(solver, axis):
+    def exact(x, y):
+        return 1.5*x - 0.7*y + 2.
+
+    grid = vls.Grid(number_of_cells=(8, 9, 2, 2), lower_bound=(0., 0.), upper_bound=(2., 3.),
+                    boundary_conditions={axis: bc.Neumann(1.5 if axis == 'x' else -.7),
+                                         'y' if axis == 'x' else 'x': bc.Dirichlet(exact)})
+    sim = vls.Simulation(grid, [ion])
+    sim.set_poisson_solver(solver(tol=1e-10))
+    sim.initialize()
+    np.testing.assert_allclose(sim.get_phi(), exact(*grid.centers()), atol=1e-7)
+
+
+def test_profiles_and_time():
+    calls = []
+    def static(x, y):
+        calls.append("static")
+        return x + y
+
+    def timed(x, y, t):
+        calls.append(t)
+        return t + x
+
+    grid = vls.Grid((6, 7, 2, 2), 3, (0., 0.), (2., 1.),
+                    boundary_conditions={"x_low": bc.Dirichlet(static), "x_high": "dirichlet",
+                                         "y_low": bc.Dirichlet(timed), "y_high": bc.Dirichlet(np.arange(12.))})
+    sim = vls.Simulation(grid, [ion])
+    sim.set_poisson_solver(vls.Poisson1stOrder())
+    sim.dt = .02
+    sim.initialize()
+    sim.advance(2)
+    assert calls == ["static", 0., .01, .03]
+    x, y = grid.centers()
+    phi = sim.get_phi()
+    np.testing.assert_allclose(phi[:3], (x+y)[:3])
+    np.testing.assert_allclose(phi[3:-3, 0], x[3:-3, 0]+.03)
+    np.testing.assert_allclose(phi[3:-3, -1], np.arange(3, 9))
+
+
+def test_face_validation():
+    for conditions in [{"x": "neumann", "x_low": "symmetric"}, {"x_low": "periodic"},
+                       {"y": bc.Open()}, {"z": "periodic"}]:
+        with pytest.raises(ValueError):
+            vls.Grid((4, 4, 2, 2), 2, (0., 0.), (1., 1.), boundary_conditions=conditions)
+    for conditions in [{"y_high": bc.Periodic()}, {"x": "dirichlet"}, {"y": bc.Symmetric()}]:
+        with pytest.raises(ValueError):
+            vls.Species("e", 1., -1., 1., (-1., -1.), (2., 2.), conditions)
+
+
+def test_quarter_faces(grid):
+    from dataclasses import replace
+    g = grid.ngc
+    nx, ny, nvx, nvy = grid.shape
+    right = np.full((g, ny, *grid.n[2:]), 7.)
+    top = np.full((nx, g, *grid.n[2:]), 12.)
+    particle = replace(ion, boundary_conditions={
+        "x_low": "reflecting", "y_low": "reflecting",
+        "x_high": bc.Injecting(right), "y_high": bc.Injecting(lambda x, y, vx, vy: 12. + 0.*vy)})
+    sim = vls.Simulation(grid, [particle])
+    f = np.arange(np.prod(grid.shape), dtype=float).reshape(grid.shape)
+    sim.set_f(0, f)
+    sim.initialize()
+    # Reference rules from the original QuarterDomain kernel, including
+    # outgoing and zero velocity bins at all four corners.
+    expected = f.copy()
+    vx, vy = grid.velocity_centers(ion)
+    for i, j in np.ndindex(nx, ny):
+        ii = 2*g-1-i if i < g else min(i, nx-g-1)
+        jj = 2*g-1-j if j < g else min(j, ny-g-1)
+        out = f[ii, jj, g:-g, g:-g]
+        if i < g:
+            out = out[::-1, :]
+        if j < g:
+            out = out[:, ::-1]
+        if i >= nx-g:
+            out = np.where(vx < 0, right[i-nx+g, j], out)
+        elif j >= ny-g:
+            out = np.where(vy < 0, top[i, j-ny+g], out)
+        expected[i, j, g:-g, g:-g] = out
+    np.testing.assert_array_equal(sim.get_f(0), expected)
+
+
+@pytest.mark.parametrize("model", [bc.UniformCharge, bc.LocalCharge])
+def test_charge_conservation(model):
+    from dataclasses import replace
+    particles = [replace(p, boundary_conditions={"x": "periodic", "y": "absorbing"}) for p in (ion, electron)]
+    grid = vls.Grid((12, 12, 4, 4), 3, (0., 0.), (3., 6.),
+                    boundary_conditions={"x": "periodic", "y": "dirichlet"})
+    wall = vls.ImmersedObject(lambda x, y: y - 1., bc.Dielectric(4., model(.25)),
+                              {"i": bc.Absorbing(), "e": "absorbing"})
+    sim = vls.Simulation(grid, particles, objects=[wall])
+    g = grid.ngc
+    x, y = grid.centers()
+    for sp in (0, 1):
+        f = np.zeros(grid.shape)
+        f[g:-g, g+2:g+5, g:-g, g:g+2] = (1+x[g:-g, :, None, None])
+        sim.set_f(sp, f)
+    sim.dt = .01
+    sim.initialize()
+    def total():
+        sigma = sim.get_surface_charge(wall)
+        return sigma*3 if model is bc.UniformCharge else sigma.sum()*grid.dx
+
+    assert total() == pytest.approx(.75)
+    sim.compute_diagnostics()
+    assert total() == pytest.approx(.75)
+    def plasma():
+        return sim.get_rho()[g:-g, g+2:-g].sum()*grid.dx*grid.dy
+
+    before = plasma()
+    sim.advance(2)
+    assert total() > .75
+    assert total() - .75 == pytest.approx(before - plasma(), abs=1e-11)
+
+
+def test_per_species_faces(grid):
+    from dataclasses import replace
+    g = grid.ngc
+    seen = []
+
+    def source(x, y, vx, vy):
+        seen.append(vx.copy())
+        return x + y + vx + vy + 10.
+
+    ions = replace(ion, boundary_conditions={"x_low": bc.Injecting(source), "x_high": "absorbing",
+                                              "y": "reflecting"})
+    electrons = replace(electron, boundary_conditions={"x": "open", "y": "periodic"})
+    sim = vls.Simulation(grid, [ions, electrons])
+    sim.set_f(0, np.ones(grid.shape))
+    f = np.arange(np.prod(grid.shape), dtype=float).reshape(grid.shape)
+    sim.set_f(1, f)
+    sim.initialize()
+    vx, vy = grid.velocity_centers(ions)
+    np.testing.assert_array_equal(seen, [vx])
+    x, y = grid.centers()
+    result = sim.get_f(0)
+    np.testing.assert_allclose(result[0, g, g:-g, g:-g],
+                               np.where(vx > 0, x[0, 0]+y[0, g]+vx+vy+10, 1.))
+    np.testing.assert_array_equal(result[-1, g, g:-g, g:-g], np.broadcast_to(vx >= 0, grid.n[2:]))
+    np.testing.assert_array_equal(sim.get_f(1)[0, 0, g:-g, g:-g], f[g, -2*g, g:-g, g:-g])
+
+
+def test_rough_wall_bottom_ghosts():
+    grid = vls.Grid((16, 12, 2, 2), 3, (0., 0.), (4., 3.),
+                    boundary_conditions={"x": "periodic", "y_low": bc.Dirichlet(2.), "y_high": "dirichlet"})
+    x, y = grid.centers()
+    eta = (x - 2.)**2 + y**2 - .7**2
+    wall = vls.ImmersedObject(eta, bc.Dirichlet(-4.), bc.Absorbing())
+    sim = vls.Simulation(grid, [ion], objects=[wall])
+    sim.set_poisson_solver(vls.Poisson1stOrder(omega=1.))
+    sim.initialize()
+    g = grid.ngc
+    bottom = np.s_[g:-g, :g]
+    np.testing.assert_array_equal(sim.get_phi()[bottom], np.where(eta[bottom] < 0, -4., 2.))
+    assert np.isfinite(sim.get_f(0)).all()
+    assert sim.get_normal()[g+8, g+2, 1] > 0.
+    with pytest.raises(KeyError):
+        sim.get_surface_charge(wall)
+
+
+def test_object_diagnostics(tmp_path):
+    grid = vls.Grid((12, 12, 4, 4), 3, (0., 0.), (3., 3.),
+                    boundary_conditions={"x": "periodic", "y": "dirichlet"})
+    first = vls.ImmersedObject(lambda x, y: y-.5, bc.Dielectric(2., bc.LocalCharge(-1.)), bc.Absorbing())
+    second = vls.ImmersedObject(lambda x, y: 2.5-y, bc.Dielectric(4., bc.UniformCharge(3.)), bc.Absorbing())
+    sim = vls.Simulation(grid, [ion], objects=[first, second])
+    sim.add_diagnostic(vls.Diagnostic(fields=["sigma"], path=tmp_path, async_write=False))
+    sim.set_poisson_solver(vls.Poisson1stOrder(omega=1.))
+    sim.initialize()
+    g = grid.ngc
+    assert sim.get_surface_charge(second) == 3.
+    assert sim.get_eps_m()[g, g] == 2.
+    assert sim.get_eps_m()[g, -g-1] == 4.
+    assert sim.get_jump_b()[g, g+2] == 1.
+    assert sim.get_jump_b()[g, -g-3] == -3.
+    with h5py.File(tmp_path / "output_000000.h5") as output:
+        group = output["VTKHDF/CellData"]
+        assert sorted(group) == ["sigma_0", "sigma_1"]
+        np.testing.assert_array_equal(group["sigma_0"], sim.get_surface_charge(first).ravel())
+        np.testing.assert_array_equal(group["sigma_1"][:].reshape(grid.shape[:2])[g:-g, -g-2], 3.)
+
+
+@pytest.mark.parametrize("model", [bc.UniformCharge, bc.LocalCharge])
+def test_curved_surface_charge(model):
+    grid = vls.Grid((20, 20, 4, 4), 3, (-2., -2.), (4., 4.),
+                    boundary_conditions={"x": "dirichlet", "y": "dirichlet"})
+    x, y = grid.centers()
+    radius = np.hypot(x, y)
+    eta = radius**2 - .75**2
+    wall = vls.ImmersedObject(eta, bc.Dielectric(3., model()), "absorbing")
+    sim = vls.Simulation(grid, [ion], objects=[wall])
+    g = grid.ngc
+    f = np.zeros(grid.shape)
+    f[:, :, g:-g, g:-g] = ((eta > 0) & (radius < 1.2))[..., None, None]
+    sim.set_f(0, f)
+    sim.dt = .01
+    sim.initialize()
+    before = sim.get_rho()
+    sim.step()
+    lost = (before - sim.get_rho())[eta > 0].sum()*grid.dx*grid.dy
+    assert lost > 0
+    # Analytic normals of the circle, independent of the setup gradient.
+    area = np.zeros_like(eta)
+    for axis, normal in enumerate((x/radius, y/radius)):
+        for shift in (-1, 1):
+            exposed = (eta <= 0) & np.roll(eta > 0, shift, axis)
+            area[exposed] += grid.dx * abs(normal[exposed])
+    assert np.sum(sim.get_surface_charge(wall) * area) == pytest.approx(lost, abs=1e-11)
+
+
+def test_quarter_potential_corners():
+    grid = vls.Grid((8, 9, 2, 2), 3, (0., 0.), (1., 1.), boundary_conditions={
+        "x_low": "symmetric", "y_low": "symmetric",
+        "x_high": bc.Dirichlet(3.), "y_high": bc.Dirichlet(5.),
+    })
+    sim = vls.Simulation(grid, [ion])
+    sim.set_poisson_solver(vls.Poisson1stOrder(omega=1.))
+    sim.initialize()
+    phi = sim.get_phi()
+    g = grid.ngc
+    np.testing.assert_array_equal(phi[-g:, :], 3.)
+    np.testing.assert_array_equal(phi[:-g, -g:], 5.)
+    np.testing.assert_array_equal(phi[:g, :g], phi[g:2*g, g:2*g][::-1, ::-1])

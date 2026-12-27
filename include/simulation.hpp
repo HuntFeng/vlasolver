@@ -48,6 +48,7 @@ class Simulation {
      * Leaves `step` and `time` unchanged.
      */
     void initialize();
+    bool initialized() const { return initialized_; }
 
     /**
      * One Strang-split step of size state.dt. `step` is incremented first, so hooks inside step k

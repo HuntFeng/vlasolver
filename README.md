@@ -168,8 +168,8 @@ uv run --no-sync python -c "from vlasolver import _core; print(_core.backend)"
 uv sync --extra io
 ```
 
-For a regular installation use `pip install .` or `pip install ".[io]"`. The extension
-currently reports the compiled backend. Simulation drivers still use the C++ API.
+For a regular installation use `pip install .` or `pip install ".[io]"`. Use
+`vlasolver.backend` to check the compiled execution space.
 
 For CUDA, put a compatible CUDA toolkit on `PATH` and select one Kokkos GPU
 architecture. The bundled build selects `nvcc_wrapper` before compiler detection.
@@ -191,6 +191,44 @@ the CUDA and architecture flags to `CMAKE_ARGS`.
 Editable builds under `build-python/` are separated by wheel tag, build type and
 native build settings. Keep the same environment variables for subsequent syncs
 or use `uv run --no-sync` to run the active build.
+
+### Running a Python simulation
+
+Use one Kokkos session per process. It can contain multiple simulations.
+Session exit stops stepping and defers native cleanup until the last simulation
+and prescribed inflow profile are released. For manual lifetime management,
+pair `vlasolver.initialize()` with `vlasolver.finalize()`.
+
+```python
+import numpy as np
+import vlasolver as vls
+
+with vls.session():
+    grid = vls.Grid(n=(8, 9, 4, 6), ngc=3, origin=(0, 0), size=(1, 1))
+    ion = vls.Species("i", m=1, q=1, T=1, v_origin=(-2, -3), v_size=(4, 6))
+    sim = vls.Simulation(grid, [ion])
+    sim.dt = 0.001
+    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_f(0, np.full(grid.shape, 1 / 24))
+    sim.add(vls.bc.Periodic(axis=0))
+    sim.add(vls.bc.Periodic(axis=1))
+    sim.initialize()
+    sim.advance(5)
+    sim.compute_diagnostics()
+    density = sim.get_n(0)
+    print(sim.step_index, sim.time, density.mean())
+```
+
+`grid.n` counts interior cells. `grid.shape` includes `ngc` ghost cells on each
+side of every axis in `(x, y, vx, vy)` order. Spatial fields use the first two
+axes. Species indices start at zero. Getters return independent C-contiguous
+NumPy copies. Both `step()` and `advance(nsteps)` release the GIL. Wait for
+the call to finish before accessing the same simulation or its hooks.
+
+To solve for the field, add a potential boundary hook such as
+`sim.add(vls.bc.Potential(x="periodic", y=("dirichlet", 0.0)))` and call
+`sim.set_poisson_solver(vls.Poisson1stOrder())` before `sim.initialize()`.
+The alternative `vls.Poisson2ndOrder()` requires at least three ghost layers.
 
 ## Native regression tests
 

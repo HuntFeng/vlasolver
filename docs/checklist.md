@@ -250,15 +250,15 @@ native validation. Phase 4 removes the legacy writer once every driver has a rep
 ## Phase 3: Bindings and the first Python example
 
 **3.1 Bindings**
-- [ ] `initialize`, `finalize`, plus a `session()` context manager
-- [ ] `Grid` (shared spatial grid) and `Species` (m, q, T, velocity grid)
-- [ ] `Simulation` (one class, any species count) and the Python `Simulation` wrapper
-- [ ] `copy_in` / `copy_out` helpers, tested with a non-symmetric array (layout check)
-- [ ] Setters: `set_eta`, `set_eps`, `set_phi`, `set_f`
-- [ ] Getters: `get_phi`, `get_n`, etc. (returning copies)
-- [ ] Built-in hooks and Poisson solvers
-- [ ] Bind `compute_diagnostics()` and getters for named diagnostics and per-species fields
-- [ ] Expose read-only `step_index` and `time`. Release the GIL in C++ `step()` and `advance()`
+- [x] `initialize`, `finalize`, plus a `session()` context manager
+- [x] `Grid` (shared spatial grid) and `Species` (m, q, T, velocity grid)
+- [x] `Simulation` (one class, any species count) and the Python `Simulation` wrapper
+- [x] `copy_in` / `copy_out` helpers, tested with a non-symmetric array (layout check)
+- [x] Setters: `set_eta`, `set_eps`, `set_phi`, `set_f`
+- [x] Getters: `get_phi`, `get_n`, etc. (returning copies)
+- [x] Built-in hooks and Poisson solvers
+- [x] Bind `compute_diagnostics()` and getters for named diagnostics and per-species fields
+- [x] Expose read-only `step_index` and `time`. Release the GIL in C++ `step()` and `advance()`
 
 **3.2 Registered Python diagnostics (plan Section 4.2)**
 - [ ] Add `sim.add_diagnostic(callback, *, period, initial=False, final=False)`. Accept

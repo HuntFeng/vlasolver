@@ -789,16 +789,16 @@ with vls.session():
     sim.add(sigma)
     sim.set_poisson_solver(vls.Poisson1stOrder(tol=1e-6, max_iter=100_000, omega=0.5))
 
-    writer = HDF5Writer(path=cfg.out_dir, fields=["ne", "ni", "phi"], attrs=cfg,
-                        prefix="output", digits=len(str(cfg.total_steps)))
-    sim.add_diagnostic(writer, period=cfg.diag_steps, initial=True, final=True)
+    with HDF5Writer(path=cfg.out_dir, fields=["ne", "ni", "phi"], attrs=cfg,
+                    prefix="output", digits=len(str(cfg.total_steps))) as writer:
+        sim.add_diagnostic(writer, period=cfg.diag_steps, initial=True, final=True)
 
-    def report(sim):
-        print(f"step {sim.step_index} t={sim.time:.3f} sigma={sigma.value:.4e}")
+        def report(sim):
+            print(f"step {sim.step_index} t={sim.time:.3f} sigma={sigma.value:.4e}")
 
-    sim.add_diagnostic(report, period=cfg.diag_steps)
-    sim.initialize()
-    sim.run(cfg.total_steps, finalize_output=True)
+        sim.add_diagnostic(report, period=cfg.diag_steps)
+        sim.initialize()
+        sim.run(cfg.total_steps, finalize_output=True)
 ```
 
 ```python
@@ -823,6 +823,19 @@ logic and reads the fields prepared by the scheduler.
    arrays including ghosts in C order, with axes `(x, y)` or `(x, y, vx, vy)` before flattening.
    Return C-contiguous copies from the bindings so `ravel(order="C")` can reuse the buffer.
 4. Store config fields as file attributes for plotting and provenance. Test round trips.
+
+Writes are asynchronous by default. Set `async_=False` for synchronous writes.
+For asynchronous output, keep the writer context
+open across initialization and all run segments. The callback copies requested arrays
+on the simulation thread. One worker writes those copies while native `advance()`
+releases the GIL. For multiple distributions, all but the last are written synchronously
+to keep only one distribution copy in memory. Files appear under their final names
+after close. An interrupted write may leave a `.h5.part` file.
+
+The next callback waits for the previous write before copying more data. Use
+`writer.flush()` before reading results inside the context. Context exit also waits
+and propagates write errors. `finalize_output=True` schedules a final callback and
+does not itself wait for disk I/O.
 
 Check element order with a small asymmetric array. The regression checksums alone cannot
 detect a permutation of the same values.

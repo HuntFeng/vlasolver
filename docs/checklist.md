@@ -271,11 +271,13 @@ native validation. Phase 4 removes the legacy writer once every driver has a rep
 - [x] Run a custom NumPy diagnostic without h5py or a Python `Hook` subclass
 
 **3.3 Optional HDF5 output (plan Section 4.3)**
-- [ ] Implement callable `vlasolver.io.HDF5Writer`. Load h5py on construction and explain
+- [x] Implement callable `vlasolver.io.HDF5Writer`. Load h5py on construction and explain
       how to install `vlasolver[io]` if missing
-- [ ] Copy only requested fields and process one distribution species at a time
-- [ ] Test zero-padded file names, `VTKHDF/CellData/<name>`, flat float64 arrays with ghosts,
+- [x] Copy only requested fields and process one distribution species at a time
+- [x] Test zero-padded file names, `VTKHDF/CellData/<name>`, flat float64 arrays with ghosts,
       C order on asymmetric data and config attribute round trips
+- [x] Default to asynchronous writes with one pending snapshot. Test overlap with native
+      stepping, snapshot isolation and write failures on context exit
 
 **3.4 Reserve room for multiple objects (no implementation yet)**
 - [ ] `object_id` view in `State`, all zeros

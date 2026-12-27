@@ -251,3 +251,111 @@ with vls.session():
     sim.run(3, finalize_output=True)
     np.testing.assert_allclose(samples, [(0, 1), (0.002, 1), (0.003, 1)])
 """], check=True)
+
+
+def test_writer_requires_io_extra(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "h5py", None)
+    from vlasolver.io import HDF5Writer
+
+    with pytest.raises(ImportError, match=r"vlasolver\[io\]"):
+        HDF5Writer(tmp_path, ["phi"])
+
+
+@pytest.mark.parametrize("async_", [False, True])
+def test_hdf5_layout(grid, tmp_path, async_):
+    from dataclasses import dataclass
+    import weakref
+    from vlasolver.io import HDF5Writer
+
+    h5py = pytest.importorskip("h5py")
+
+    @dataclass
+    class Config:
+        nx: int = 8
+        dt: float = 0.125
+        label: str = "test"
+
+    sim = vls.Simulation(grid, [ion, electron])
+    phi = np.arange(np.prod(grid.shape[:2]), dtype=float).reshape(grid.shape[:2])
+    f = np.arange(np.prod(grid.shape), dtype=float).reshape(grid.shape)
+    sim.set_phi(phi)
+    sim.set_eta(phi + 1)
+    sim.set_f(0, f)
+    sim.set_f(1, f + 2)
+    get_f = sim.get_f
+    copies = []
+
+    def tracked_f(i):
+        assert all(ref() is None for ref in copies)
+        data = get_f(i)
+        copies.append(weakref.ref(data))
+        return data
+
+    sim.get_f = tracked_f
+    sim.get_rho = lambda: pytest.fail("unrequested field")
+    sim.get_diagnostic = lambda name: {"custom": phi + 3}[name]
+    fields = ["phi", "eta", "ni", "fi", "fe", "custom"]
+    folder = tmp_path / "results"
+    with HDF5Writer(folder, fields, attrs=Config(), prefix="test", digits=4,
+                    async_=async_) as writer:
+        sim.add_diagnostic(writer, period=2, initial=True)
+        sim.initialize()
+
+    assert len(copies) == 2
+    with h5py.File(folder / "test_0000.h5") as output:
+        assert dict(output.attrs) == vars(Config())
+        group = output["VTKHDF/CellData"]
+        assert set(group) == set(fields)
+        expected = [phi, phi + 1, sim.get_n(0), f, f + 2, phi + 3]
+        for name, data in zip(fields, expected):
+            assert group[name].dtype == np.float64
+            np.testing.assert_array_equal(group[name][:], data.ravel())
+
+
+def test_async_snapshot_during_advance(grid, tmp_path, monkeypatch):
+    from threading import Event
+    from vlasolver.io import HDF5Writer
+
+    h5py = pytest.importorskip("h5py")
+    sim = vls.Simulation(grid, [ion])
+    sim.dt = 1e-4
+    sim.set_eta(np.ones(grid.shape[:2]))
+    started, release = Event(), Event()
+    with HDF5Writer(tmp_path, ["eta"]) as writer:
+        write = writer._write
+
+        def blocked_write(*args, **kwargs):
+            started.set()
+            assert release.wait(10)
+            write(*args, **kwargs)
+
+        monkeypatch.setattr(writer, "_write", blocked_write)
+        sim.add_diagnostic(writer, period=3, initial=True, final=True)
+        try:
+            sim.initialize()
+            assert started.wait(10)
+            sim.step()
+            assert sim.step_index == 1
+            sim.set_eta(np.full(grid.shape[:2], 2.))
+        finally:
+            release.set()
+        sim.run(1, finalize_output=True)
+
+    for step, value in [(0, 1.), (2, 2.)]:
+        with h5py.File(tmp_path / f"output_{step:05d}.h5") as output:
+            np.testing.assert_array_equal(output["VTKHDF/CellData/eta"][:], value)
+
+
+def test_async_error_on_exit(grid, tmp_path, monkeypatch):
+    from vlasolver.io import HDF5Writer
+
+    pytest.importorskip("h5py")
+    sim = vls.Simulation(grid, [ion])
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        with HDF5Writer(tmp_path, ["eta"]) as writer:
+            monkeypatch.setattr(writer, "_write", fail)
+            writer(sim)

@@ -19,7 +19,7 @@ OMP_NUM_THREADS=4 uv run python examples/poisson/main.py
 uv run --with-requirements examples/poisson/requirements.txt python examples/poisson/convergence.py
 ```
 
-The solver writes or replaces `poisson_{n}_0.h5` in this directory for grids
+The solver writes or replaces `poisson_{n}_000000.h5` in this directory for grids
 of size 16, 32, 64, 128 and 256. The plotting script reads all five files.
 Use `--ci` for just the 16 and 32 grids in `data/ci/poisson/`, or
 `--out-dir PATH` to override the solver's output directory.

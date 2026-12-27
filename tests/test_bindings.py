@@ -31,9 +31,9 @@ def test_layout_and_species(grid):
     sim = vls.Simulation(grid, [ion, electron, ion])
     spatial = grid.shape[:2]
     phi = np.arange(np.prod(spatial), dtype=float).reshape(spatial)
-    sim.set_phi(np.asfortranarray(phi))
-    sim.set_eps(plus=2., minus=phi + 1)
-    sim.set_eta(np.ones(spatial))
+    sim.set_potential(phi)
+    sim.set_permittivity(plus=np.full(spatial, 2.), minus=phi + 1)
+    sim.set_surface(np.ones(spatial))
     f = np.arange(np.prod(grid.shape), dtype=float).reshape(grid.shape)
     sim.set_f(0, f)
     sim.set_f(1, np.full(grid.shape, 3.))
@@ -72,7 +72,7 @@ def test_immersed_hooks_keyword_only():
 def test_hooks_and_steps(grid):
     sim = vls.Simulation(grid, [ion, electron])
     sim.dt = 1e-4
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     g = grid.ngc
     profile = np.ones((grid.shape[0], g, *grid.shape[2:]))
     inflow = bc.PrescribedInflow("y_high", species=0, f=profile)
@@ -105,7 +105,8 @@ def test_hooks_and_steps(grid):
 @pytest.mark.parametrize("solver", [vls.Poisson1stOrder, vls.Poisson2ndOrder])
 def test_field_solve(grid, solver):
     sim = vls.Simulation(grid, [ion])
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
+    sim.set_permittivity(plus=np.ones(grid.shape[:2]), minus=np.full(grid.shape[:2], 1000.))
     sim.add(bc.Potential(x=("dirichlet", 1.), y=("dirichlet", 1.)))
     sim.set_poisson_solver(solver(tol=1e-8))
     sim.initialize()
@@ -127,10 +128,10 @@ def test_inputs(grid):
     with pytest.raises(IndexError):
         sim.set_f(1, np.ones(grid.shape))
     with pytest.raises(ValueError):
-        sim.set_eta(np.ones(grid.n[:2]))
+        sim.set_surface(np.ones(grid.n[:2]))
     with pytest.raises(ValueError):
         sim.set_f(0, np.ones(grid.shape[:2]))
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     sim.initialize()
     np.testing.assert_array_equal(sim.get_rho(), -1.)
 
@@ -191,7 +192,7 @@ class NativeCalls:
 def test_diagnostic_schedule(grid):
     sim = vls.Simulation(grid, [ion])
     sim.dt = 1e-4
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     calls = sim._sim = NativeCalls(sim._sim)
     events = []
 
@@ -209,7 +210,7 @@ def test_diagnostic_schedule(grid):
     sim.add_diagnostic(record_four, period=4)
     sim.initialize()
     assert events == [("six", 0)]
-    sim.run(3)
+    sim.run(3, finalize_output=False)
     sim.step()
     sim.advance(3)
     sim.run(5, finalize_output=True)
@@ -228,7 +229,7 @@ def test_diagnostic_schedule(grid):
 
 def test_run_without_diagnostics(grid):
     sim = vls.Simulation(grid, [ion])
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     calls = sim._sim = NativeCalls(sim._sim)
     sim.initialize()
     sim.run(13, finalize_output=True)
@@ -249,7 +250,7 @@ with vls.session():
     ion = vls.Species("i", 1, 1, 1, (-2, -3), (4, 6))
     sim = vls.Simulation(grid, [ion])
     sim.dt = 0.001
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     sim.set_f(0, np.full(grid.shape, 1 / 24))
     sim.add(vls.bc.Periodic(axis=0))
     sim.add(vls.bc.Periodic(axis=1))
@@ -270,7 +271,6 @@ with vls.session():
 def test_hdf5_layout(grid, tmp_path, async_):
     from dataclasses import dataclass
     import weakref
-    from vlasolver.io import HDF5Writer
 
     @dataclass
     class Config:
@@ -281,8 +281,9 @@ def test_hdf5_layout(grid, tmp_path, async_):
     sim = vls.Simulation(grid, [ion, electron])
     phi = np.arange(np.prod(grid.shape[:2]), dtype=float).reshape(grid.shape[:2])
     f = np.arange(np.prod(grid.shape), dtype=float).reshape(grid.shape)
-    sim.set_phi(phi)
-    sim.set_eta(phi + 1)
+    sim.dt = Config.dt
+    sim.set_potential(phi)
+    sim.set_surface(phi + 1)
     sim.set_f(0, f)
     sim.set_f(1, f + 2)
     get_f = sim.get_f
@@ -299,14 +300,17 @@ def test_hdf5_layout(grid, tmp_path, async_):
     sim.get_diagnostic = lambda name: {"custom": phi + 3}[name]
     fields = ["phi", "eta", "ni", "fi", "fe", "custom", "derived"]
     folder = tmp_path / "results"
-    with HDF5Writer(folder, fields, attrs=Config(), prefix="test", digits=4,
-                    derived={"derived": lambda sim: sim.get_phi() * 2}, async_write=async_) as writer:
-        sim.add_diagnostic(writer, period=2, initial=True)
-        sim.initialize()
+    diag = vls.Diagnostic(fields[:-1], period=2, path=folder, attrs=Config(), prefix="test",
+                          derived={"derived": lambda sim: sim.get_phi() * 2}, async_write=async_)
+    sim.add_diagnostic(diag)
+    sim.initialize()
+    diag.writer.flush()
 
     assert len(copies) == 2
-    with h5py.File(folder / "test_0000.h5") as output:
-        assert dict(output.attrs) == vars(Config())
+    with h5py.File(folder / "test_000000.h5") as output:
+        for name, value in dict(vars(Config()), step=0, time=0., n=grid.n, ngc=grid.ngc,
+                                origin=grid.origin, size=grid.size).items():
+            np.testing.assert_array_equal(output.attrs[name], value)
         group = output["VTKHDF/CellData"]
         assert set(group) == set(fields)
         expected = [phi, phi + 1, sim.get_n(0), f, f + 2, phi + 3, phi * 2]
@@ -317,71 +321,173 @@ def test_hdf5_layout(grid, tmp_path, async_):
 
 def test_async_snapshot_during_advance(grid, tmp_path, monkeypatch):
     from threading import Event
-    from vlasolver.io import HDF5Writer
 
     sim = vls.Simulation(grid, [ion])
     sim.dt = 1e-4
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     started, release = Event(), Event()
-    with HDF5Writer(tmp_path, ["eta"]) as writer:
-        write = writer._write
+    diag = vls.Diagnostic(["eta"], period=3, path=tmp_path)
+    writer = diag.writer
+    write = writer._write
 
-        def blocked_write(*args, **kwargs):
-            started.set()
-            assert release.wait(10)
-            write(*args, **kwargs)
+    def blocked_write(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        write(*args, **kwargs)
 
-        monkeypatch.setattr(writer, "_write", blocked_write)
-        sim.add_diagnostic(writer, period=3, initial=True, final=True)
-        try:
-            sim.initialize()
-            assert started.wait(10)
-            sim.step()
-            assert sim.step_index == 1
-            sim.set_eta(np.full(grid.shape[:2], 2.))
-        finally:
-            release.set()
-        sim.run(1, finalize_output=True)
+    monkeypatch.setattr(writer, "_write", blocked_write)
+    sim.add_diagnostic(diag)
+    try:
+        sim.initialize()
+        assert started.wait(10)
+        sim.step()
+        assert sim.step_index == 1
+        sim.set_surface(np.full(grid.shape[:2], 2.))
+    finally:
+        release.set()
+    sim.run(1, finalize_output=True)
 
     for step, value in [(0, 1.), (2, 2.)]:
-        with h5py.File(tmp_path / f"output_{step:05d}.h5") as output:
+        with h5py.File(tmp_path / f"output_{step:06d}.h5") as output:
             np.testing.assert_array_equal(output["VTKHDF/CellData/eta"][:], value)
 
 
-def test_async_error_on_exit(grid, tmp_path, monkeypatch):
-    from vlasolver.io import HDF5Writer
+def test_async_error_on_exit(tmp_path):
+    subprocess.run([sys.executable, "-c", """
+import sys
+import vlasolver as vls
 
-    sim = vls.Simulation(grid, [ion])
+def fail(*args):
+    raise OSError("disk full")
 
-    def fail(*args, **kwargs):
-        raise OSError("disk full")
-
-    with pytest.raises(OSError, match="disk full"):
-        with HDF5Writer(tmp_path, ["eta"]) as writer:
-            monkeypatch.setattr(writer, "_write", fail)
-            writer(sim)
+try:
+    with vls.session():
+        grid = vls.Grid((4, 4, 4, 4), 2, (0, 0), (1, 1))
+        sim = vls.Simulation(grid, [vls.Species("i", 1, 1, 1, (-1, -1), (2, 2))])
+        diag = vls.Diagnostic(["eta"], path=sys.argv[1])
+        diag.writer._write = fail
+        sim.add_diagnostic(diag)
+        sim.initialize()
+except OSError as exc:
+    assert str(exc) == "disk full"
+else:
+    raise AssertionError("missing async failure")
+""", str(tmp_path)], check=True)
 
 
 def test_derived_field_schedule(grid, tmp_path):
     """Refresh Python diagnostics for initial, periodic and off-period final output."""
-    from vlasolver.io import HDF5Writer
 
     sim = vls.Simulation(grid, [ion])
     sim.dt = 0.125
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     calls = []
 
     def sample(sim):
         calls.append(sim.step_index)
         return np.full(grid.shape[:2], 1. + sim.time)
 
-    with HDF5Writer(tmp_path, ["sample"], derived={"sample": sample}, prefix="diag", digits=1) as writer:
-        sim.add_diagnostic(writer, period=2, initial=True, final=True)
-        sim.initialize()
-        sim.run(3, finalize_output=True)
+    sim.add_diagnostic(vls.Diagnostic(derived={"sample": sample}, period=2, path=tmp_path, prefix="diag"))
+    sim.initialize()
+    sim.run(3)
 
     assert calls == [0, 2, 3]
     for step in calls:
-        with h5py.File(tmp_path / f"diag_{step}.h5") as output:
+        with h5py.File(tmp_path / f"diag_{step:06d}.h5") as output:
             values = output["VTKHDF/CellData/sample"][:]
             np.testing.assert_array_equal(values, np.full(np.prod(grid.shape[:2]), 1. + step * sim.dt))
+
+
+def test_coordinates():
+    grid = vls.Grid((8, 9, 3, 4), 3, (-2., 4.), (4., 9.))
+    x, y = grid.centers()
+    assert (x.shape, y.shape) == ((14, 1), (1, 15))
+    assert (x[0, 0], y[0, 0]) == grid.center(0, 0) == (-3.25, 1.5)
+    xi, yi = grid.centers(ghosts=False)
+    np.testing.assert_array_equal(xi, x[3:-3])
+    np.testing.assert_array_equal(yi, y[:, 3:-3])
+    vx, vy = grid.velocity_centers(ion)
+    np.testing.assert_array_equal(vx, [[-2], [0], [2]])
+    np.testing.assert_array_equal(vy, [[-1.5, -0.5, 0.5, 1.5]])
+    vx, vy = grid.velocity_centers(electron, ghosts=True)
+    assert (vx.shape, vy.shape) == ((9, 1), (1, 10))
+    assert vx[3, 0] == pytest.approx(-2 / 3)
+    assert vy[0, 0] == -2.25
+
+
+def test_field_contract(grid):
+    sim = vls.Simulation(grid, [ion])
+    shape = grid.shape[:2]
+    fields = [np.full(shape, float(i)) for i in range(1, 5)]
+    sim.set_surface(fields[0])
+    sim.set_potential(fields[1])
+    sim.set_permittivity(*fields[2:])
+    for field in fields:
+        field.fill(0)
+    for invalid in (1., lambda x: x, memoryview(fields[0]), np.ones(grid.n[:2]), np.ones(shape, dtype='f4'),
+                    np.ones(shape, order='F'), np.ones((*shape, 2))[:, :, 0]):
+        for setter in (sim.set_surface, sim.set_potential,
+                       lambda a: sim.set_permittivity(fields[0], a),
+                       lambda a: sim.set_permittivity(a, fields[0])):
+            with pytest.raises((ValueError, TypeError)):
+                setter(invalid)
+    for i, getter in enumerate((sim.get_eta, sim.get_phi, sim.get_eps_p, sim.get_eps_m), 1):
+        np.testing.assert_array_equal(getter(), np.full(shape, i))
+
+
+def test_segmented_files(grid, tmp_path):
+    sim = vls.Simulation(grid, [ion])
+    sim.dt = 1e-4
+    sim.set_surface(np.ones(grid.shape[:2]))
+    calls = sim._sim = NativeCalls(sim._sim)
+    for prefix, period in [('fields', 3), ('endpoints', None)]:
+        sim.add_diagnostic(vls.Diagnostic(['eta'], period, path=tmp_path, prefix=prefix))
+    sim.initialize()
+    sim.step()
+    sim.advance(1)
+    sim.run(2, finalize_output=False)
+    sim.run(2)
+    sim.run(0)
+    assert calls.computed == [0, 3, 6]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        'endpoints_000000.h5', 'endpoints_000006.h5',
+        'fields_000000.h5', 'fields_000003.h5', 'fields_000006.h5',
+    ]
+
+
+def test_invalid_diagnostic():
+    with pytest.raises(ValueError):
+        vls.Diagnostic()
+    with pytest.raises(ValueError):
+        vls.Diagnostic(["eta"], format="unknown")
+    for period in (0, -1, True, 1.5):
+        with pytest.raises(ValueError):
+            vls.Diagnostic(["eta"], period)
+
+
+def test_standalone_writer(tmp_path):
+    from vlasolver.io import HDF5Writer
+
+    data = {"a": np.arange(6.).reshape(2, 3)}
+    attrs = {"values": [1., 2.]}
+    with HDF5Writer(tmp_path) as writer:
+        writer.write(1234567, data, attrs=attrs)
+        data["a"].fill(0.)
+        attrs["values"][0] = 0.
+    with h5py.File(tmp_path / "output_1234567.h5") as output:
+        np.testing.assert_array_equal(output["VTKHDF/CellData/a"][:], np.arange(6.))
+        np.testing.assert_array_equal(output.attrs["values"], [1., 2.])
+
+
+@pytest.mark.parametrize("action", ["write", "flush", "close"])
+def test_writer_failure(tmp_path, action):
+    from vlasolver.io import HDF5Writer
+
+    with HDF5Writer(tmp_path) as writer:
+        writer.write(1, {"bad": np.array(["invalid"])})
+        with pytest.raises((TypeError, ValueError, OSError)):
+            if action == "write":
+                writer.write(2, {"ok": np.ones(1)})
+            else:
+                getattr(writer, action)()
+    assert not list(tmp_path.glob("*.h5"))

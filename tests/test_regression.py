@@ -45,25 +45,26 @@ def test_regression(case, tmp_path, runner, rtol, update_references):
     assert not errors, "\n".join(errors[:50])
 
 
-def test_bound_density(monkeypatch):
+def test_bound_density():
     """The toy OML run has no trapped ions. Exercise a partially populated well."""
     import runpy
     from types import SimpleNamespace
 
     import numpy as np
 
-    monkeypatch.syspath_prepend(str(ROOT / "examples"))
+    import vlasolver as vls
+
     diagnostic = runpy.run_path(str(ROOT / "examples/sheath_oml/main.py"))["bound_density"]
-    grid = SimpleNamespace(ngc=1, n=(2, 2, 3, 3))
+    grid = vls.Grid((2, 2, 3, 3), 2, (0, 0), (1, 1))
     ion = SimpleNamespace(m=2., q=1., v_size=(6., 3.), v_origin=(-3., -1.5))
-    phi = np.full((4, 4), -1.)
-    phi[1, 2] = -2.
-    phi[2, 1] = 0.
+    phi = np.full((6, 6), -1.)
+    phi[2, 3] = -2.
+    phi[3, 2] = 0.
     eta = np.ones_like(phi)
-    eta[2, 2] = -1.
+    eta[3, 3] = -1.
     sim = SimpleNamespace(grid=grid, species=[None, ion], get_phi=lambda: phi,
-                          get_eta=lambda: eta, get_f=lambda sp: np.ones((4, 4, 5, 5)))
+                          get_eta=lambda: eta, get_f=lambda sp: np.ones((6, 6, 7, 7)))
     expected = np.zeros_like(phi)
     # Cell area is 2. At E=0 the ion is unbound.
-    expected[1, 1:3] = [2., 6.]
+    expected[2, 2:4] = [2., 6.]
     np.testing.assert_array_equal(diagnostic(sim), expected)

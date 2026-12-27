@@ -1,11 +1,9 @@
+import argparse
 from pathlib import Path
-import sys
 
 import numpy as np
 import vlasolver as vls
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import Config, centers, evolve, parse_config, velocity_centers
+from vlasolver import bc
 
 RADIUS = 1.
 
@@ -21,12 +19,13 @@ def distribution(p, x, y, vx, vy, phi, wall):
     return np.where(allowed, p.m / (2 * np.pi * p.T) * np.exp(-energy / p.T), 0.)
 
 
-def initialize_particles(sim, cfg, x, y, phi, eta, wall):
-    g = cfg.ngc
+def initialize_particles(sim, x, y, phi, eta, wall):
+    g = sim.grid.ngc
+    nx, _, nvx, nvy = sim.grid.n
     x, y = np.broadcast_arrays(x, y)
     for sp, p in enumerate(sim.species):
-        vx, vy = velocity_centers(p, cfg.nvx, cfg.nvy)
-        dvx, dvy = p.v_size[0] / cfg.nvx, p.v_size[1] / cfg.nvy
+        vx, vy = sim.grid.velocity_centers(p)
+        dvx, dvy = p.v_size[0] / nvx, p.v_size[1] / nvy
 
         def sample(region, u, v):
             coords = [a[region][..., None, None] for a in (x, y, phi)]
@@ -35,7 +34,7 @@ def initialize_particles(sim, cfg, x, y, phi, eta, wall):
         # Average 4x4 velocity samples per cell, one spatial row at a time.
         f = np.zeros(sim.grid.shape)
         offsets = (np.arange(4) + 0.5) / 4 - 0.5
-        for i in range(g, g + cfg.nx):
+        for i in range(g, g + nx):
             region = (i, slice(g, -g))
             row = f[i, g:-g, g:-g, g:-g]
             for a in offsets:
@@ -43,7 +42,7 @@ def initialize_particles(sim, cfg, x, y, phi, eta, wall):
                     row += sample(region, vx + a * dvx, vy + b * dvy)
             row *= (eta[region] > 0)[:, None, None] / 16
         sim.set_f(sp, f)
-        sim.add(vls.bc.QuarterDomain(sp, right=sample(np.s_[-g:, :], vx, vy),
+        sim.add(bc.QuarterDomain(sp, right=sample(np.s_[-g:, :], vx, vy),
                                     top=sample(np.s_[:, -g:], vx, vy)))
 
 
@@ -51,9 +50,9 @@ def bound_density(sim):
     """Integrate negative-energy ions in interior plasma cells only."""
     g = sim.grid.ngc
     p = sim.species[1]
-    vx, vy = velocity_centers(p, *sim.grid.n[2:])
+    vx, vy = sim.grid.velocity_centers(p)
     kinetic = 0.5 * p.m * (vx**2 + vy**2)
-    dv = p.v_size[0] / len(vx) * p.v_size[1] / len(vy)
+    dv = p.v_size[0] / vx.size * p.v_size[1] / vy.size
     phi = sim.get_phi()
     f = sim.get_f(1)[g:-g, g:-g, g:-g, g:-g]
     bound = kinetic + p.q * phi[g:-g, g:-g, None, None] < 0
@@ -63,34 +62,49 @@ def bound_density(sim):
     return density
 
 
-def run(cfg):
-    grid = cfg.grid()
+def run(ci):
+    if ci:
+        n = (32, 32, 16, 16)
+        total_steps, diag_steps = 4, 2
+        path = "data/ci/sheath_oml"
+    else:
+        n = (64, 64, 64, 64)
+        total_steps, diag_steps = 2000, 20
+        path = "data/sheath_oml"
+    grid = vls.Grid(n=n, ngc=3, origin=(0., 0.), size=(20., 20.))
     species = []
     for name, m, q in [("e", 1., -1.), ("i", 100., 1.)]:
         vmax = 6 * np.sqrt(1 / m)
         species.append(vls.Species(name, m, q, 1., (-vmax, -vmax), (2*vmax, 2*vmax)))
     sim = vls.Simulation(grid, species)
-    x, y = centers(grid, cfg.ngc)
+    x, y = grid.centers()
     eta = x*x + y*y - RADIUS**2
-    sim.set_eta(eta)
-    sim.set_eps(plus=1., minus=5.)
+    sim.set_surface(eta)
+    sim.set_permittivity(plus=np.ones_like(eta), minus=np.full_like(eta, 5.))
     profile = Path(__file__).with_name("oml_init.csv")
     r, potential, slope = np.loadtxt(profile, delimiter=",", skiprows=1, unpack=True)
     if len(r) < 2 or not np.isclose(r[0], RADIUS) or np.any(np.diff(r) <= 0):
         raise ValueError("OML radii must increase from the cylinder surface")
     phi = np.interp(np.sqrt(x*x + y*y), r, potential, right=0.)
-    sim.set_phi(phi)
-    sim.add(vls.bc.AbsorbingWall())
-    initialize_particles(sim, cfg, x, y, phi, eta, potential[0])
+    sim.set_potential(phi)
+    sim.add(bc.AbsorbingWall())
+    initialize_particles(sim, x, y, phi, eta, potential[0])
     sim.add(vls.CylinderCharge(radius=RADIUS, sigma0=-slope[0], bins=8))
     sim.set_poisson_solver(vls.Poisson2ndOrder())
-    evolve(sim, cfg, ["ni", "ne", "phi", "ni_bound"], derived={"ni_bound": bound_density})
+    sim.dt = 0.05
+    sim.add_diagnostic(vls.Diagnostic(
+        fields=["ni", "ne", "phi"], derived={"ni_bound": bound_density},
+        period=diag_steps, path=path,
+        attrs=dict(out_dir=path, Lx=grid.size[0], Ly=grid.size[1],
+                   total_steps=total_steps, diag_steps=diag_steps),
+    ))
+    sim.initialize()
+    sim.run(total_steps)
 
 
 if __name__ == "__main__":
-    cfg = parse_config(
-        Config("data/sheath_oml", 64, 64, 64, 64, 0.05, 2000, 20, 20., 20.),
-        Config("data/ci/sheath_oml", 32, 32, 16, 16, 0.05, 4, 2, 20., 20.),
-    )
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ci", action="store_true", help="use the small regression case")
+    args = parser.parse_args()
     with vls.session():
-        run(cfg)
+        run(args.ci)

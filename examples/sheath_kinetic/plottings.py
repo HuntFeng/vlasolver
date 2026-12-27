@@ -21,7 +21,7 @@ plt.rcParams.update(
 )
 
 cfg = parse_config()
-path = Path(cfg.out_dir) / f"output_{cfg.total_steps:0{cfg.digits}d}.h5"
+path = Path(cfg.out_dir) / f"output_{cfg.total_steps:06d}.h5"
 with h5py.File(path, "r") as f:
     for key, expected in asdict(cfg).items():
         actual = f.attrs.get(key)

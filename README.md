@@ -66,7 +66,7 @@ with vls.session():
     ion = vls.Species("i", m=1, q=1, T=1, v_origin=(-2, -3), v_size=(4, 6))
     sim = vls.Simulation(grid, [ion])
     sim.dt = 0.001
-    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_surface(np.ones(grid.shape[:2]))
     sim.set_f(0, np.full(grid.shape, 1 / 24))
     sim.add(vls.bc.Periodic(axis=0))
     sim.add(vls.bc.Periodic(axis=1))
@@ -78,19 +78,66 @@ with vls.session():
 
     sim.add_diagnostic(report_density, period=2, initial=True, final=True)
     sim.initialize()
-    sim.run(5, finalize_output=True)
+    sim.run(5)
 ```
 
 - Use one `vls.session()` per process. It can hold several simulations.
 - Set interior cell counts in `grid.n` in `(x, y, vx, vy)` order.
   `grid.shape` includes ghost cells on both sides of each axis.
-- Pass spatial fields with shape `grid.shape[:2]`. Species indices start at zero.
-- Register diagnostics before `initialize()` for output at step zero.
-  Use `finalize_output=True` on the last run to include the final step.
-- For HDF5 output, see [how the examples register HDF5Writer](examples/common.py).
+- Species indices start at zero. Use `grid.velocity_centers(ion)` for interior
+  velocity coordinates, or pass `ghosts=True` for the full velocity grid.
 - For a self-consistent field, add `vls.bc.Potential` and call
   `sim.set_poisson_solver(vls.Poisson1stOrder())` before initialization.
   [Star](examples/star/main.py) uses the second-order solver.
+
+### Initialize spatial fields
+
+Before `sim.initialize()`, pass C-contiguous NumPy arrays of dtype `float64`
+and shape `grid.shape[:2]`. Each setter copies its inputs. The new names
+`set_surface`, `set_potential` and `set_permittivity` replace `set_eta`,
+`set_phi` and `set_eps`. Getters retain their mathematical names.
+
+```python
+x, y = grid.centers()
+surface = (x - 0.5)**2 + (y - 0.5)**2 - 0.1**2
+sim.set_surface(surface)
+sim.set_potential(np.where(surface <= 0, -5., 0.))
+sim.set_permittivity(plus=np.ones_like(surface), minus=np.full_like(surface, 1000.))
+```
+
+`grid.center(i, j)` uses full array indices. `grid.centers()` returns a column
+and row including ghosts. Use `ghosts=False` for the interior. For fields
+depending only on one coordinate, broadcast explicitly with
+`np.broadcast_to(y + 1., grid.shape[:2]).copy()`. Supply both material
+permittivities across the whole grid so the solver can interpolate each side.
+
+### Save diagnostics
+
+Register a `Diagnostic` before initialization. For example, a species named
+`i` has density `ni` and distribution `fi`.
+
+```python
+sim.add_diagnostic(vls.Diagnostic(
+    fields=["ni", "phi"], period=100, path="data", prefix="fields",
+    derived={"E": lambda state: np.hypot(state.get_Ex(), state.get_Ey())},
+))
+sim.initialize()
+sim.run(350)
+```
+
+This writes steps 0, 100, 200, 300 and 350 to files such as
+`data/fields_000100.h5`. Each derived function supplies one spatial dataset
+including ghosts. You can omit `fields` for derived-only output. Pass
+`attrs` as a mapping or dataclass to supplement the standard step, time,
+time step and grid attributes. Use distinct prefixes for separate schedules.
+
+Omit `period` for initial and final output only. `step()` and `advance()`
+trigger periodic output only. Use `run(n, finalize_output=False)` between
+segments to skip intermediate final snapshots. By default a nonempty
+`run()` flushes final output, and `vls.session()` closes all registered writers.
+Plain callbacks opt into initial and final calls separately. For standalone
+arrays, see [the Poisson example](examples/poisson/main.py) for direct use of
+`vlasolver.io.HDF5Writer`.
 
 ## Build options
 

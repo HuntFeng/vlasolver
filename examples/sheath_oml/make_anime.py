@@ -50,7 +50,7 @@ def surface(x, y):
 def load_data(step):
     try:
         with h5py.File(
-            f"{file_path}/../../data/sheath_oml/output_{step:04d}.h5", "r"
+            f"{file_path}/../../data/sheath_oml/output_{step:06d}.h5", "r"
         ) as f:
             ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
             ne = f["VTKHDF/CellData/ne"][:].reshape(nx + 2 * G, ny + 2 * G)

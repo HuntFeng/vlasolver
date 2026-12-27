@@ -43,6 +43,17 @@ using Pair = std::array<double, 2>;
 using Counts = std::array<int, 4>;
 using Input = nb::ndarray<nb::numpy, const double, nb::c_contig, nb::device::cpu>;
 
+// Input also accepts generic buffers. Restrict field setters to NumPy arrays.
+struct NumpyFields {
+    static void precall(PyObject** args, size_t count, nb::detail::cleanup_list*) {
+        auto ndarray = nb::module_::import_("numpy").attr("ndarray");
+        for (size_t i = 1; i < count; ++i)
+            if (!nb::isinstance(nb::handle(args[i]), ndarray))
+                throw nb::type_error("Expected a NumPy array");
+    }
+    static void postcall(PyObject**, size_t, PyObject*) {}
+};
+
 template <class View, class Scalar, size_t... I>
 auto host_array(Scalar* data, const View& v, std::index_sequence<I...>) {
     using Data = std::conditional_t<std::is_const_v<Scalar>, typename View::const_data_type,
@@ -51,15 +62,20 @@ auto host_array(Scalar* data, const View& v, std::index_sequence<I...>) {
     return Host(data, v.extent(I)...);
 }
 
-// Kokkos can convert layouts and gather strided species slices when both
-// views are accessible. Stage just the requested slice on discrete GPUs.
 template <class View>
-void copy_in(View v, Input a) {
+void validate_shape(View v, Input a) {
     if (a.ndim() != v.rank())
         throw nb::value_error("Wrong array rank");
     for (size_t d = 0; d < a.ndim(); ++d)
         if (a.shape(d) != v.extent(d))
             throw nb::value_error("Array shape must include ghost cells");
+}
+
+// Kokkos can convert layouts and gather strided species slices when both
+// views are accessible. Stage just the requested slice on discrete GPUs.
+template <class View>
+void copy_in(View v, Input a) {
+    validate_shape(v, a);
     auto h = host_array(a.data(), v, std::make_index_sequence<View::rank()>{});
     if constexpr (Kokkos::SpaceAccessibility<Kokkos::HostSpace, typename View::memory_space>::accessible)
         Kokkos::deep_copy(v, h);
@@ -85,13 +101,6 @@ nb::object copy_out(View v) {
         Kokkos::deep_copy(h, tmp);
     }
     return result;
-}
-
-void set_eps(Kokkos::View<double**> v, nb::handle value) {
-    if (nb::ndarray_check(value))
-        copy_in(v, nb::cast<Input>(value));
-    else
-        Kokkos::deep_copy(v, nb::cast<double>(value));
 }
 
 int checked_species(const State& s, int sp) {
@@ -241,6 +250,10 @@ NB_MODULE(_core, m) {
                     throw nb::value_error("Invalid grid cell count");
             return new Grid({n[0], n[1], n[2], n[3]}, g, {origin[0], origin[1]}, {size[0], size[1]});
         }), "n"_a, "ngc"_a, "origin"_a, "size"_a)
+        .def("center", [](const Grid& g, int i, int j) {
+            auto xy = g.center(i, j);
+            return nb::make_tuple(xy[0], xy[1]);
+        }, "i"_a, "j"_a)
         .def_ro("ngc", &Grid::ngc)
         .def_ro("dx", &Grid::dx)
         .def_ro("dy", &Grid::dy)
@@ -275,12 +288,16 @@ NB_MODULE(_core, m) {
         .def_prop_rw("dt", [](Sim& s) { return s.state().dt; }, [](Sim& s, double dt) { s.state().dt = dt; })
         .def_prop_ro("step_index", [](Sim& s) { return s.state().step; })
         .def_prop_ro("time", [](Sim& s) { return s.state().time; })
-        .def("set_eta", [](Sim& s, Input a) { copy_in(s.state().eta, a); })
-        .def("set_phi", [](Sim& s, Input a) { copy_in(s.state().phi, a); })
-        .def("set_eps", [](Sim& s, nb::handle plus, nb::handle minus) {
-            set_eps(s.state().eps_p, plus);
-            set_eps(s.state().eps_m, minus);
-        }, "plus"_a, "minus"_a)
+        .def("set_surface", [](Sim& s, Input a) { copy_in(s.state().eta, a); },
+             "surface"_a.noconvert(), nb::call_policy<NumpyFields>())
+        .def("set_potential", [](Sim& s, Input a) { copy_in(s.state().phi, a); },
+             "potential"_a.noconvert(), nb::call_policy<NumpyFields>())
+        .def("set_permittivity", [](Sim& s, Input plus, Input minus) {
+            // copy_in checks plus before writing. Check minus up front for atomic validation.
+            validate_shape(s.state().eps_m, minus);
+            copy_in(s.state().eps_p, plus);
+            copy_in(s.state().eps_m, minus);
+        }, "plus"_a.noconvert(), "minus"_a.noconvert(), nb::call_policy<NumpyFields>())
         .def("set_f", [](Sim& s, int sp, Input a) { copy_in(distribution(s.state(), sp), a); },
              "species"_a, "f"_a)
         .def("get_f", [](Sim& s, int sp) { return copy_out(distribution(s.state(), sp)); }, "species"_a)

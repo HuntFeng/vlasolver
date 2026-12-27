@@ -4,8 +4,6 @@ import numpy as np
 import vlasolver as vls
 from vlasolver import bc
 
-from common import velocity_centers
-
 
 def electron_ic(vx, vy, phi, cfg, wall=None):
     drop = phi - (cfg.phi_w if wall is None else wall)
@@ -23,26 +21,13 @@ def ion_ic(vx, vy, phi, cfg):
     return np.where(vy <= cutoff, f, 0.0)
 
 
-def simulation(cfg):
-    grid = vls.Grid(n=(cfg.nx, cfg.ny, cfg.nvx, cfg.nvy), ngc=cfg.ngc,
-                    origin=(0.0, 0.0), size=(cfg.Lx, cfg.Ly))
-    ve, vi = cfg.v_th_e, cfg.v_th_i
-    sim = vls.Simulation(grid, electrons="kinetic", species=[
-        vls.Species("e", cfg.me, -1.0, cfg.Te, (-4 * ve, -5 * ve), (8 * ve, 10 * ve)),
-        vls.Species("i", cfg.mi, 1.0, cfg.Ti, (-4 * vi, -15 * vi), (8 * vi, 16 * vi)),
-    ])
-    sim.set_eps(plus=cfg.eps_plasma, minus=cfg.eps_wall)
-    sim.dt = cfg.dt
-    return sim
-
-
 def initialize_particles(sim, cfg, phi, plasma, *, absorbing=True, rough=False):
     g = cfg.ngc
     sim.add(bc.ZeroInflow("y_low"))
     if absorbing:
         sim.add(bc.AbsorbingWall())
     for index, distribution in enumerate((electron_ic, ion_ic)):
-        vx, vy = velocity_centers(sim.species[index], cfg.nvx, cfg.nvy)
+        vx, vy = sim.grid.velocity_centers(sim.species[index])
         f = np.zeros(sim.grid.shape)
         # The top reservoir is filled by the first boundary pass.
         potential = phi[..., :-g, None, None]

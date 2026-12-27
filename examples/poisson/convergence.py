@@ -41,7 +41,7 @@ for i, n in enumerate(n_range):
     x = np.arange(-1.0 + dx / 2 -G*dx, 1.0 + dx / 2 + G*dx, dx)
     y = np.arange(-1.0 + dy / 2 -G*dy, 1.0 + dy / 2 + G*dy, dy)
     with h5py.File(
-        f"{file_path}/poisson_{n}_0.h5",
+        f"{file_path}/poisson_{n}_000000.h5",
         "r",
     ) as f:
         phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)

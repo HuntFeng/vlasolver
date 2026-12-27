@@ -49,7 +49,7 @@ def surface(x, y):
 
 def load_data(step):
     try:
-        with h5py.File(f"{file_path}/../../data/star/output_{step:04d}.h5", "r") as f:
+        with h5py.File(f"{file_path}/../../data/star/output_{step:06d}.h5", "r") as f:
             ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
             phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
             Ex = f["VTKHDF/CellData/Ex"][:].reshape(nx + 2 * G, ny + 2 * G)

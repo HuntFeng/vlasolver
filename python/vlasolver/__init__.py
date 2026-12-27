@@ -3,7 +3,6 @@
 from . import bc
 from ._core import (
     CylinderCharge,
-    Grid,
     Poisson1stOrder,
     Poisson2ndOrder,
     SurfaceCharge,
@@ -11,4 +10,6 @@ from ._core import (
     finalize,
     initialize,
 )
+from .diagnostic import Diagnostic
+from .grid import Grid
 from .simulation import Simulation, Species, session

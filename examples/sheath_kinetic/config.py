@@ -44,10 +44,6 @@ class SheathConfig:
     def phi_w(self):
         return -math.log(math.sqrt(self.mi / (2 * math.pi * self.me)))
 
-    @property
-    def digits(self):
-        return len(str(self.total_steps))
-
 
 @dataclass(frozen=True)
 class Config(SheathConfig):

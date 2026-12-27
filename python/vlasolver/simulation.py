@@ -1,20 +1,27 @@
 """Python configuration and lifetime management for native simulations."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import gc
 from operator import index
 
 from . import _core
+from .diagnostic import Diagnostic, _validate_period
+
+
+_session_writers = None
 
 
 @contextmanager
 def session():
     """Run any number of simulations in one Kokkos session per process."""
+    global _session_writers
     _core.initialize()
     try:
-        yield
+        with ExitStack() as _session_writers:
+            yield
     finally:
+        _session_writers = None
         gc.collect()
         _core.finalize()
 
@@ -53,16 +60,24 @@ class Simulation:
         for i, s in enumerate(self.species):
             self._sim.set_species(i, s.name, s.m, s.q, s.T, s.v_origin, s.v_size)
 
-    def add_diagnostic(self, callback, *, period, initial=False, final=False):
+    def add_diagnostic(self, callback, *, period=None, initial=False, final=False):
         """Call callback(self) at absolute multiples of period.
 
         Register before initialize() for initial output. Set final=True to
         also observe the end of a nonempty run with finalize_output=True.
         """
-        if not callable(callback):
+        if isinstance(callback, Diagnostic):
+            if period is not None or initial or final:
+                raise ValueError("Set the period on Diagnostic, which includes initial and final output")
+            if _session_writers is None:
+                raise RuntimeError("Register file diagnostics inside vlasolver.session()")
+            _session_writers.callback(callback.writer.close)
+            period = callback.period
+            initial = final = True
+        elif not callable(callback):
             raise TypeError("callback must be callable")
-        if type(period) is not int or period <= 0:
-            raise ValueError("period must be a positive integer")
+        else:
+            _validate_period(period)
         self._diagnostics.append((callback, period, initial, final))
 
     def _dispatch(self, due):
@@ -75,7 +90,7 @@ class Simulation:
         self._sim.initialize()
         self._dispatch([cb for cb, _, initial, _ in self._diagnostics if initial])
 
-    def run(self, nsteps, *, finalize_output=False):
+    def run(self, nsteps, *, finalize_output=True):
         """Advance in native batches, stopping for diagnostics in registration order."""
         nsteps = index(nsteps)
         if nsteps < 0:
@@ -85,20 +100,25 @@ class Simulation:
         while start < stop:
             end = stop
             for _, period, _, _ in self._diagnostics:
-                end = min(end, start + period - start % period)
+                if period is not None:
+                    end = min(end, start + period - start % period)
             self._sim.advance(end - start)
             at_final = finalize_output and end == stop
             self._dispatch([
                 cb for cb, period, _, final in self._diagnostics
-                if end % period == 0 or (at_final and final)
+                if (period is not None and end % period == 0) or (at_final and final)
             ])
             start = end
+        if nsteps and finalize_output:
+            for callback, *_ in self._diagnostics:
+                if isinstance(callback, Diagnostic):
+                    callback.writer.flush()
 
     def step(self):
-        self.run(1)
+        self.run(1, finalize_output=False)
 
     def advance(self, nsteps):
-        self.run(nsteps)
+        self.run(nsteps, finalize_output=False)
 
     @property
     def dt(self):

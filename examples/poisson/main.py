@@ -3,16 +3,15 @@
 import argparse
 from pathlib import Path
 
-import h5py
 import numpy as np
 import vlasolver as vls
+from vlasolver.io import HDF5Writer
 
 
 def solve(n):
     g = 3
     grid = vls.Grid(n=(n, n, 1, 1), ngc=g, origin=(-1., -1.), size=(2., 2.))
-    centers = -1. + (np.arange(n + 2 * g) - g + 0.5) * grid.dx
-    x, y = np.meshgrid(centers, centers, indexing="ij")
+    x, y = grid.centers()
     dx = x - 0.02 * np.sqrt(5)
     dy = y - 0.02 * np.sqrt(3)
     eta = np.hypot(dx, dy) - (0.5 + 0.15 * np.sin(5 * np.arctan2(dy, dx)))
@@ -39,12 +38,6 @@ if __name__ == "__main__":
     with vls.session():
         for n in (16, 32) if args.ci else (16, 32, 64, 128, 256):
             phi, field = solve(n)
-            path = out_dir / f"poisson_{n}_0.h5"
-            temporary = path.with_suffix(".h5.part")
-            with h5py.File(temporary, "w") as output:
-                cells = output.create_group("VTKHDF/CellData")
-                cells["phi"] = phi.ravel()
-                cells["Ex"] = field[..., 0].ravel()
-                cells["Ey"] = field[..., 1].ravel()
-            temporary.replace(path)
-            print(f"Wrote {path}")
+            with HDF5Writer(out_dir, prefix=f"poisson_{n}", async_write=False) as writer:
+                writer.write(0, {"phi": phi, "Ex": field[..., 0], "Ey": field[..., 1]})
+            print(f"Wrote {out_dir}/poisson_{n}_000000.h5")

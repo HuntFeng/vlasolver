@@ -1,19 +1,12 @@
 """Toy-size regression tests: run every example and compare HDF5 checksums to references.
 
-Everything runs inside the CPU-only container (.devcontainer/kokkos_openmp.def):
+See README.md for native OpenMP and CUDA build instructions. Run all cases with:
 
-    apptainer build .devcontainer/kokkos_openmp.sif .devcontainer/kokkos_openmp.def   # once
-    alias omp="apptainer exec .devcontainer/kokkos_openmp.sif"
-    omp cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release
-    omp cmake --build build-openmp -j
-    omp env CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF uv run --extra io pytest tests
+    uv run --no-sync pytest tests --build-dir build-native --rtol=1e-8
 
-Pass `tests` explicitly so the custom options (--build-dir, --runner, --rtol) register.
-Inside the container uv uses .venv-openmp, so the host's .venv is left alone.
+Regenerate references only after an intentional change in results:
 
-Regenerate references after a change that is *meant* to alter results:
-
-    omp env CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF uv run --extra io pytest tests --update-references
+    uv run --no-sync pytest tests --build-dir build-native --update-references
 
 All nine toy cases match the OpenMP references on both OpenMP and CUDA at rtol=1e-8.
 The former cylinder and sheath_rough_wall differences came from ghosts reading unfinished
@@ -87,6 +80,8 @@ def localize_ini(src: Path, dst: Path, out_dir: Path) -> None:
 def run_case(case: Case, build_dir: Path, runner: list[str], workdir: Path) -> Path:
     exe = build_dir / case.executable
     if not exe.exists():
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail(f"{exe} not built")
         pytest.skip(f"{exe} not built")
     out_dir = workdir / "out"
     if case.ini:

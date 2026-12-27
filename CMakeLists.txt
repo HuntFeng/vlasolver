@@ -25,7 +25,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Choose the type of build." FORCE)
 endif()
 
-vlasolver_find_kokkos()
+vlasolver_find_kokkos(EXCLUDE_FROM_ALL)
 
 add_library(vlasolver SHARED
     src/grid.cpp

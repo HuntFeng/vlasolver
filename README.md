@@ -19,7 +19,8 @@ Plasma flow around a star!
   - [Running an Example](#running-an-example)
   - [Available Examples](#available-examples)
   - [Running on an HPC Cluster](#running-on-an-hpc-cluster)
-- [Python Post-Processing](#python-post-processing)
+- [Native Python build](#native-python-build)
+- [Native regression tests](#native-regression-tests)
 - [Advanced](#advanced)
   - [Development in Container](#development-in-container)
   - [Debugging](#debugging)
@@ -206,6 +207,47 @@ the CUDA and architecture flags to `CMAKE_ARGS`.
 Editable builds under `build-python/` are separated by wheel tag, build type and
 native build settings. Keep the same environment variables for subsequent syncs
 or use `uv run --no-sync` to run the active build.
+
+## Native regression tests
+
+On Ubuntu 24.04 install `libhdf5-dev` and `libinih-dev` and put HighFive 2.10.1
+on `CMAKE_PREFIX_PATH`. The [CI workflow](.github/workflows/ci.yml) shows how
+to install HighFive in a separate prefix. Use the same HDF5 installation for
+HighFive and the examples.
+
+```bash
+export OMP_NUM_THREADS=4
+uv sync --locked --no-dev --group test --extra io
+cmake -B build-native -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_FETCH_KOKKOS=ON \
+  -DHIGHFIVE_USE_INSTALL_DEPS=ON
+cmake --build build-native --parallel 4
+ctest --test-dir build-native --output-on-failure
+uv run --no-sync pytest tests --build-dir build-native --rtol=1e-8
+```
+
+For CUDA, use a fresh build directory and add the same CUDA and architecture
+options to both `CMAKE_ARGS` for uv and the CMake configure command. Run on
+a node with the matching GPU.
+
+To reuse the CI OpenMP dependencies across builds, run these commands first.
+
+```bash
+cmake -S .github/kokkos -B build-kokkos -DCMAKE_INSTALL_PREFIX="$PWD/build-prefix"
+cmake --build build-kokkos --parallel 4
+cmake --install build-kokkos
+export CMAKE_PREFIX_PATH="$PWD/build-prefix${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+export CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF
+```
+
+Set `-DVLASOLVER_FETCH_KOKKOS=OFF` on the CMake configure command too.
+On a cluster with compatible Kokkos and KokkosKernels modules, load those
+modules and use the site prefixes instead. Inside a compute allocation, check
+the import and run a single case after building.
+
+```bash
+uv run --no-sync python -I -c "from vlasolver import _core; print(_core.backend)"
+uv run --no-sync pytest tests --build-dir build-native -k advection
+```
 
 ## Advanced
 

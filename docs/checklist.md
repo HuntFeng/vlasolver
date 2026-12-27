@@ -223,14 +223,23 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
       with the unchanged Phase 1.7 references.
 
 **2.2 Native validation and container retirement**
-- [ ] Run GitHub Actions on Ubuntu. Cache the OpenMP dependency install by OS, architecture,
-      compiler version, dependency revisions and build flags. Test cold and warm builds
-- [ ] Build and import the Python module in CI. Install legacy dependencies separately
-      for regression tests and keep all nine cases running throughout the port
-- [ ] Verify native OpenMP and CUDA both pass all nine cases against the Phase 1.7
-      references at `rtol=1e-8`
+- [x] Configure native Ubuntu 24.04 CI. Cache the OpenMP dependency install by OS,
+      architecture, compiler version, dependency revisions and build flags. Locally
+      built Kokkos and KokkosKernels 4.7.04 from pinned archives, restored the
+      archived prefix and passed both standalone CTest tests in a fresh build.
+- [x] Add CI steps to build and import the Python module outside the checkout before
+      installing legacy dependencies. Verified locally without h5py, then installed
+      HighFive 2.10.1, Ubuntu HDF5 and INIReader and enabled the io extra. Missing
+      regression executables fail on GitHub Actions.
+- [ ] Verify a cache miss and hit on GitHub Actions, including import and all nine cases.
+- [x] Native OpenMP and CUDA each passed all three CTest tests and all nine cases
+      against the unchanged Phase 1.7 references at `rtol=1e-8` on Ubuntu 24.04.
+- [x] Verified the local external OpenMP install with a Python import and all nine
+      native cases. The CUDA regression executables targeted AMPERE80 and ran on
+      an NVIDIA RTX A1000 Laptop GPU. The local AMPERE86 Python build imported
+      outside the checkout with LD_LIBRARY_PATH unset and reported `Cuda`.
 - [ ] Verify an external Kokkos install with HPC modules, import the extension and run
-      a smoke case on a compute node
+      a smoke case on a compute node.
 - [ ] After those checks pass, retire the image workflow, container recipes and Apptainer
       launch commands in `dev.sh`, `run.sh` and the README. Document native replacements
 

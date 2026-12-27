@@ -1,16 +1,3 @@
-# Build every example on CPU (OpenMP) and run the toy-size regression suite.
-#
-# Runs inside the prebuilt image from ci-image.yml, which already contains Kokkos,
-# KokkosKernels, HDF5, HighFive, uv and Python 3.14. Only vlasolver itself is compiled here.
-#
-# Local equivalent:
-#   apptainer exec .devcontainer/kokkos_openmp.sif cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_BUILD_LEGACY_EXAMPLES=OFF
-#   apptainer exec .devcontainer/kokkos_openmp.sif cmake --build build-openmp -j
-#   apptainer exec .devcontainer/kokkos_openmp.sif ctest --test-dir build-openmp --output-on-failure
-#   apptainer exec .devcontainer/kokkos_openmp.sif cmake -B build-openmp -DVLASOLVER_BUILD_LEGACY_EXAMPLES=ON
-#   apptainer exec .devcontainer/kokkos_openmp.sif cmake --build build-openmp -j
-#   apptainer exec .devcontainer/kokkos_openmp.sif ctest --test-dir build-openmp --output-on-failure
-#   apptainer exec .devcontainer/kokkos_openmp.sif env CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF uv run --extra io pytest tests
 name: CI
 
 on:
@@ -21,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  packages: read # pull the CI image if it is private
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -31,40 +17,41 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    container:
-      # GHCR names must be lowercase, so the owner is written out instead of using
-      # github.repository_owner (HuntFeng)
-      image: ghcr.io/huntfeng/vlasolver-ci:openmp
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
     env:
-      UV_CACHE_DIR: .uv-cache
+      CMAKE_PREFIX_PATH: ${{ github.workspace }}/build-prefix
       CMAKE_ARGS: -DVLASOLVER_FETCH_KOKKOS=OFF
-      OMP_NUM_THREADS: 4 # GitHub's standard Linux runners have 4 cores
+      OMP_NUM_THREADS: 4
+      OMP_PROC_BIND: "false"
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
-      - name: Build the standalone core
+      - name: Identify native toolchain
+        id: toolchain
         run: |
-          cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_BUILD_LEGACY_EXAMPLES=OFF
-          cmake --build build-openmp --parallel "$(nproc)"
+          echo "compiler=$(g++ -dumpmachine)-$(g++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
 
-      - name: C++ unit tests
-        run: ctest --test-dir build-openmp --output-on-failure
-
-      - name: Build legacy examples against the same library
-        run: |
-          cmake -B build-openmp -DVLASOLVER_BUILD_LEGACY_EXAMPLES=ON
-          cmake --build build-openmp --parallel "$(nproc)"
-          ctest --test-dir build-openmp --output-on-failure
-
-      - name: Restore uv cache
+      - name: Cache OpenMP Kokkos and KokkosKernels
+        id: kokkos
         uses: actions/cache@v4
         with:
-          path: .uv-cache
-          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-
+          path: build-prefix
+          key: kokkos-${{ runner.os }}-ubuntu24.04-${{ runner.arch }}-${{ steps.toolchain.outputs.compiler }}-${{ hashFiles('cmake/Kokkos.cmake', '.github/kokkos/**') }}
+
+      - name: Install pinned OpenMP dependencies
+        if: steps.kokkos.outputs.cache-hit != 'true'
+        run: |
+          cmake -S .github/kokkos -B build-kokkos -DCMAKE_INSTALL_PREFIX="$CMAKE_PREFIX_PATH"
+          cmake --build build-kokkos --parallel 4
+          cmake --install build-kokkos
+
+      - name: Build and test the standalone core
+        run: |
+          cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_BUILD_LEGACY_EXAMPLES=OFF
+          cmake --build build-openmp --parallel 4
+          ctest --test-dir build-openmp --output-on-failure
 
       - name: Import the base install outside the checkout
         run: |
@@ -80,11 +67,28 @@ jobs:
           assert _core.backend == "OpenMP", _core.backend
           PY
 
-      - name: Install HDF5 support for regression tests
-        run: uv sync --locked --no-dev --group test --extra io
+      - name: Install legacy dependencies for regression tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libhdf5-dev libinih-dev
+          curl -fsSL --retry 3 https://github.com/BlueBrain/HighFive/archive/refs/tags/v2.10.1.tar.gz -o highfive.tar.gz
+          echo "60d66ba1315730494470afaf402bb40300a39eb6ef3b9d67263335a236069cce  highfive.tar.gz" | sha256sum -c -
+          tar -xzf highfive.tar.gz
+          cmake -S HighFive-2.10.1 -B build-highfive -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DHIGHFIVE_USE_BOOST=OFF -DHIGHFIVE_EXAMPLES=OFF -DHIGHFIVE_UNIT_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/legacy"
+          cmake --install build-highfive
+          uv sync --locked --no-dev --group test --extra io
+
+      - name: Build and test legacy examples against the same library
+        run: |
+          cmake -B build-openmp -DVLASOLVER_BUILD_LEGACY_EXAMPLES=ON \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/legacy" -DHIGHFIVE_USE_INSTALL_DEPS=ON
+          cmake --build build-openmp --parallel 4
+          ctest --test-dir build-openmp --output-on-failure
 
       - name: Regression tests
-        run: uv run --no-sync pytest tests -v --durations=10 --basetemp=pytest-tmp
+        run: uv run --no-sync pytest tests --rtol=1e-8 -v --durations=10 --basetemp=pytest-tmp
 
       - name: Upload outputs of failed runs
         if: failure()
@@ -93,7 +97,3 @@ jobs:
           name: regression-outputs
           path: pytest-tmp/
           retention-days: 7
-
-      - name: Trim uv cache
-        if: always()
-        run: uv cache prune --ci

@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.22)
+project(OpenMPDependencies LANGUAGES CXX)
+set(CMAKE_BUILD_TYPE Release)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(VLASOLVER_FETCH_KOKKOS ON)
+set(VLASOLVER_CUDA OFF)
+include(../../cmake/Kokkos.cmake)
+# Include install rules here so the core, extension and examples can reuse one prefix.
+vlasolver_find_kokkos()

@@ -14,8 +14,8 @@ A **full two-species** (electron + ion) Vlasov-Poisson simulation of a 1D kineti
 From the repository root, run the example with HDF5 support and plot the final snapshot.
 
 ```bash
-uv run --extra io python examples/sheath_kinetic/main.py
-uv run --extra io python examples/sheath_kinetic/plottings.py
+uv run python examples/sheath_kinetic/main.py
+uv run --with-requirements examples/sheath_kinetic/requirements.txt python examples/sheath_kinetic/plottings.py
 ```
 
 Both scripts use `config.py`. The default run writes HDF5 snapshots to

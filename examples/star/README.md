@@ -17,7 +17,7 @@ A Vlasov-Poisson simulation of a plasma flowing past a 4-pointed star-shaped die
 From the repository root, run the Python driver with HDF5 support.
 
 ```bash
-uv run --extra io python examples/star/main.py
+uv run python examples/star/main.py
 ```
 
 Append `--ci` for the small regression case. The full run writes to
@@ -26,8 +26,8 @@ Append `--ci` for the small regression case. The full run writes to
 ## Analysis
 
 ```bash
-uv run --extra io python examples/star/plottings.py
-uv run --extra io python examples/star/make_anime.py   # generate star.mp4
+uv run --with-requirements examples/star/requirements.txt python examples/star/plottings.py
+uv run --with-requirements examples/star/requirements.txt python examples/star/make_anime.py   # generate star.mp4
 ```
 
 ## Results

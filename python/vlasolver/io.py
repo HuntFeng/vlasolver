@@ -1,8 +1,10 @@
-"""Optional HDF5 diagnostics for the Python simulation scheduler."""
+"""HDF5 diagnostics for the Python simulation scheduler."""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
+
+import h5py
 
 
 class HDF5Writer:
@@ -19,12 +21,6 @@ class HDF5Writer:
 
     def __init__(self, path, fields, *, attrs=None, prefix="output", digits=5,
                  async_write=True, derived=None):
-        try:
-            import h5py
-        except ImportError as exc:
-            raise ImportError("Install HDF5 support with pip install 'vlasolver[io]'") from exc
-
-        self._h5py = h5py
         self._path = Path(path)
         self._path.mkdir(parents=True, exist_ok=True)
         self._fields = tuple(dict.fromkeys(fields))
@@ -98,7 +94,7 @@ class HDF5Writer:
     def _write(self, path, arrays, first, last):
         # Publish only after all datasets have been written and the file closed.
         temporary = path.with_suffix(".h5.part")
-        with self._h5py.File(temporary, "w" if first else "r+") as output:
+        with h5py.File(temporary, "w" if first else "r+") as output:
             if first:
                 output.attrs.update(self._attrs)
             group = output.require_group("VTKHDF/CellData")

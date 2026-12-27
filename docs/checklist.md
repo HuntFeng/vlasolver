@@ -328,6 +328,14 @@ All 24 Python tests passed at `rtol=1e-8` on OpenMP and on an RTX A1000
 Laptop GPU with CUDA 13.4 and `Kokkos_ARCH_AMPERE86`. The README callback
 reported steps 0, 2, 4 and 5 on both backends.
 
+## Phase 6: Polish
+The goal is to make user experience easy and intuitive. Installation process, running (developing their own) examples must be simple and intuitive.
+- [x] Make vlasolver.io part of the installation instead of extra package user needs to install
+- [x] remove unnecessary python packages like the dev group under [dependency-group]
+- [x] pandas, scipy, sympy and tqdm are only specific to some examples and they are not part of this vlasolver project, so remove them from pyproject.toml. If possible, put them into those example which needed them. Better to put those requirements into the specific example folder. I'm not sure, I'll leave the decision to you.
+- [x] remove cache-keys in pyproject.toml and ask users to rebuild things using the --reinstall-package flag in uv.
+- [x] Simplify README.md, use bullet points, make sentences short and concise. Make the README.md user-oriented. By user I mean people who will install and use this project as library.
+
 ## Later (not part of this effort)
 
 - [ ] Python `Hook` subclasses (trampoline)

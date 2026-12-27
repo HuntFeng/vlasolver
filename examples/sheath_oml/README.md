@@ -16,7 +16,7 @@ A **full two-species** (electron + ion) Vlasov-Poisson simulation of a plasma sh
 From the repository root, run the Python driver with HDF5 support.
 
 ```bash
-uv run --extra io python examples/sheath_oml/main.py
+uv run python examples/sheath_oml/main.py
 ```
 
 Append `--ci` for the small regression case. The full run writes to
@@ -25,14 +25,14 @@ Append `--ci` for the small regression case. The full run writes to
 The default profile is included. To regenerate it after changing the physical parameters, run
 
 ```bash
-uv run python examples/sheath_oml/sheath_oml.py --write-init examples/sheath_oml/oml_init.csv
+uv run --with-requirements examples/sheath_oml/requirements.txt python examples/sheath_oml/sheath_oml.py --write-init examples/sheath_oml/oml_init.csv
 ```
 
 ## Analysis
 
 ```bash
-uv run --extra io python examples/sheath_oml/plottings.py
-uv run --extra io python examples/sheath_oml/make_anime.py
+uv run --with-requirements examples/sheath_oml/requirements.txt python examples/sheath_oml/plottings.py
+uv run --with-requirements examples/sheath_oml/requirements.txt python examples/sheath_oml/make_anime.py
 ```
 
 ## Results

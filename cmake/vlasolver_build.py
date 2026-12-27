@@ -4,8 +4,6 @@ import hashlib
 import json
 import os
 import shutil
-import tomllib
-from pathlib import Path
 
 from scikit_build_core import build
 
@@ -17,9 +15,11 @@ def __getattr__(name):
 def build_editable(wheel_directory, config_settings=None, metadata_directory=None):
     settings = dict(config_settings or {})
     if "build-dir" not in settings and "SKBUILD_BUILD_DIR" not in os.environ:
-        # Use the same environment inputs that invalidate uv's editable install.
-        tool = tomllib.loads(Path("pyproject.toml").read_text())["tool"]
-        names = [key["env"] for key in tool["uv"]["cache-keys"] if "env" in key]
+        names = (
+            "CMAKE_ARGS", "SKBUILD_CMAKE_ARGS", "CXX", "CXXFLAGS", "CMAKE_TOOLCHAIN_FILE",
+            "CMAKE_GENERATOR", "CMAKE_PREFIX_PATH", "Kokkos_ROOT", "KokkosKernels_ROOT",
+            "CUDA_ROOT", "NVCC_WRAPPER_DEFAULT_COMPILER",
+        )
         inputs = {name: os.getenv(name) for name in names}
         inputs["compiler"] = shutil.which(os.getenv("CXX", "c++"))
         inputs["nvcc"] = shutil.which("nvcc")

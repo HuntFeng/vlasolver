@@ -3,6 +3,7 @@
 import subprocess
 import sys
 
+import h5py
 import numpy as np
 import pytest
 
@@ -265,21 +266,11 @@ with vls.session():
 """], check=True)
 
 
-def test_writer_requires_io_extra(monkeypatch, tmp_path):
-    monkeypatch.setitem(sys.modules, "h5py", None)
-    from vlasolver.io import HDF5Writer
-
-    with pytest.raises(ImportError, match=r"vlasolver\[io\]"):
-        HDF5Writer(tmp_path, ["phi"])
-
-
 @pytest.mark.parametrize("async_", [False, True])
 def test_hdf5_layout(grid, tmp_path, async_):
     from dataclasses import dataclass
     import weakref
     from vlasolver.io import HDF5Writer
-
-    h5py = pytest.importorskip("h5py")
 
     @dataclass
     class Config:
@@ -328,7 +319,6 @@ def test_async_snapshot_during_advance(grid, tmp_path, monkeypatch):
     from threading import Event
     from vlasolver.io import HDF5Writer
 
-    h5py = pytest.importorskip("h5py")
     sim = vls.Simulation(grid, [ion])
     sim.dt = 1e-4
     sim.set_eta(np.ones(grid.shape[:2]))
@@ -361,7 +351,6 @@ def test_async_snapshot_during_advance(grid, tmp_path, monkeypatch):
 def test_async_error_on_exit(grid, tmp_path, monkeypatch):
     from vlasolver.io import HDF5Writer
 
-    pytest.importorskip("h5py")
     sim = vls.Simulation(grid, [ion])
 
     def fail(*args, **kwargs):
@@ -377,7 +366,6 @@ def test_derived_field_schedule(grid, tmp_path):
     """Refresh Python diagnostics for initial, periodic and off-period final output."""
     from vlasolver.io import HDF5Writer
 
-    h5py = pytest.importorskip("h5py")
     sim = vls.Simulation(grid, [ion])
     sim.dt = 0.125
     sim.set_eta(np.ones(grid.shape[:2]))

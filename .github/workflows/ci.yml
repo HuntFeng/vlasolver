@@ -63,14 +63,13 @@ jobs:
 
       - name: Import the base install outside the checkout
         run: |
-          uv sync --locked --no-dev --group test
+          uv sync --locked --group test
           uv run --no-sync python -I - <<'PY'
           import os
           import tempfile
-          from importlib.util import find_spec
 
           os.chdir(tempfile.gettempdir())
-          assert find_spec("h5py") is None
+          import vlasolver.io
           from vlasolver import _core
           assert _core.backend == "OpenMP", _core.backend
           PY
@@ -80,17 +79,14 @@ jobs:
           uv venv --python .venv/bin/python "$RUNNER_TEMP/uv-env"
           source "$RUNNER_TEMP/uv-env/bin/activate"
           uv --no-config pip install .
-          python -I -c 'import vlasolver; assert vlasolver.backend == "OpenMP"'
+          python -I -c 'import vlasolver, vlasolver.io; assert vlasolver.backend == "OpenMP"'
 
       - name: Install from source with pip
         run: |
           uv venv --seed --python .venv/bin/python "$RUNNER_TEMP/pip-env"
           source "$RUNNER_TEMP/pip-env/bin/activate"
-          python -m pip install ".[io]"
+          python -m pip install .
           python -I -c 'import vlasolver, vlasolver.io; assert vlasolver.backend == "OpenMP"'
-
-      - name: Install Python I/O extra
-        run: uv sync --locked --no-dev --group test --extra io
 
       - name: Regression tests
         run: uv run --no-sync pytest tests --rtol=1e-8 -v --durations=10 --basetemp=pytest-tmp

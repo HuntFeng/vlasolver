@@ -16,7 +16,7 @@ A **full two-species** (electron + ion) Vlasov-Poisson simulation of a plasma sh
 From the repository root, run the Python driver with HDF5 support.
 
 ```bash
-uv run --extra io python examples/sheath/main.py
+uv run python examples/sheath/main.py
 ```
 
 Append `--ci` for the small regression case. The full run writes to
@@ -25,8 +25,8 @@ Append `--ci` for the small regression case. The full run writes to
 ## Analysis
 
 ```bash
-uv run --extra io python examples/sheath/plottings.py        # 1D line plots
-uv run --extra io python examples/sheath/sheath.py            # ODE comparison with scipy
+uv run --with-requirements examples/sheath/requirements.txt python examples/sheath/plottings.py        # 1D line plots
+uv run --with-requirements examples/sheath/requirements.txt python examples/sheath/sheath.py            # ODE comparison with scipy
 ```
 
 ## Results

@@ -16,7 +16,7 @@ A Vlasov-Poisson simulation of a plasma flowing past a grounded, charged cylinde
 From the repository root, run the Python driver with HDF5 support.
 
 ```bash
-uv run --extra io python examples/cylinder/main.py
+uv run python examples/cylinder/main.py
 ```
 
 Append `--ci` for the small regression case. The full run writes to
@@ -25,7 +25,7 @@ Append `--ci` for the small regression case. The full run writes to
 ## Analysis
 
 ```bash
-uv run --extra io python examples/cylinder/plottings.py
+uv run --with-requirements examples/cylinder/requirements.txt python examples/cylinder/plottings.py
 ```
 
 ## Results

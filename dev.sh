@@ -5,4 +5,4 @@ cd "$(dirname "$0")"
 if (( $# == 0 )); then
     set -- bash -i
 fi
-exec uv run --locked --extra io "$@"
+exec uv run --locked "$@"

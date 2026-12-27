@@ -8,7 +8,7 @@
 
 set -euo pipefail
 
-# Submit from the repository root after installing into .venv with the io extra.
+# Submit from the repository root after installing into .venv.
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 example=${1:-star}
 if (( $# )); then shift; fi

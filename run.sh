@@ -8,8 +8,8 @@
 
 set -euo pipefail
 
-# Submit from the repository root after syncing the Python environment with the io extra.
+# Submit from the repository root after installing into .venv with the io extra.
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 example=${1:-star}
 if (( $# )); then shift; fi
-exec uv run --no-sync python -u "examples/$example/main.py" "$@"
+exec srun --ntasks=1 "$PWD/.venv/bin/python" -u "examples/$example/main.py" "$@"

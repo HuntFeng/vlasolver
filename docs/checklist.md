@@ -311,10 +311,22 @@ and in the potential and gradient for Poisson (16, 32).
 
 ## Phase 5: Distribution (first pass)
 
-- [ ] Test and document uv and pip source installs for OpenMP, CUDA and external Kokkos
+- [x] Test and document uv and pip source installs for OpenMP, CUDA and external Kokkos
       packages, including compiler requirements and separate package prefixes
-- [ ] Install `vlasolverConfig.cmake`
-- [ ] README with a minimal callback example, optional `[io]` install and a verified native `srun python main.py` workflow
+- [x] Install `vlasolverConfig.cmake`
+- [x] README with a minimal callback example, optional `[io]` install and native Slurm commands
+- [x] Verify `srun python main.py` on a local single-node Slurm 23.11.4 cluster.
+      The callback passed and all six example checksum regressions passed through
+      `srun --ntasks=1 --gres=gpu:1` on CUDA at `rtol=1e-8`.
+
+Tested uv and pip source builds with Python 3.14.5, GCC 13.3 and Kokkos
+4.7.04. Bundled OpenMP and CUDA builds reused local dependency sources
+and preinstalled build tools. External OpenMP used separate `Kokkos_ROOT`
+and `KokkosKernels_ROOT` prefixes. The standalone CMake consumer built and
+ran with bundled and external packages. All four OpenMP CTests passed.
+All 24 Python tests passed at `rtol=1e-8` on OpenMP and on an RTX A1000
+Laptop GPU with CUDA 13.4 and `Kokkos_ARCH_AMPERE86`. The README callback
+reported steps 0, 2, 4 and 5 on both backends.
 
 ## Later (not part of this effort)
 

@@ -53,6 +53,14 @@ jobs:
           cmake --build build-openmp --parallel 4
           ctest --test-dir build-openmp --output-on-failure
 
+      - name: Test the installed CMake package
+        run: |
+          cmake --install build-openmp --prefix "$RUNNER_TEMP/vlasolver"
+          CMAKE_PREFIX_PATH="$RUNNER_TEMP/vlasolver:$CMAKE_PREFIX_PATH" \
+            cmake -S tests/consumer -B build-consumer
+          cmake --build build-consumer
+          build-consumer/consumer
+
       - name: Import the base install outside the checkout
         run: |
           uv sync --locked --no-dev --group test
@@ -66,6 +74,20 @@ jobs:
           from vlasolver import _core
           assert _core.backend == "OpenMP", _core.backend
           PY
+
+      - name: Install from source with uv in a clean environment
+        run: |
+          uv venv --python .venv/bin/python "$RUNNER_TEMP/uv-env"
+          source "$RUNNER_TEMP/uv-env/bin/activate"
+          uv --no-config pip install .
+          python -I -c 'import vlasolver; assert vlasolver.backend == "OpenMP"'
+
+      - name: Install from source with pip
+        run: |
+          uv venv --seed --python .venv/bin/python "$RUNNER_TEMP/pip-env"
+          source "$RUNNER_TEMP/pip-env/bin/activate"
+          python -m pip install ".[io]"
+          python -I -c 'import vlasolver, vlasolver.io; assert vlasolver.backend == "OpenMP"'
 
       - name: Install Python I/O extra
         run: uv sync --locked --no-dev --group test --extra io

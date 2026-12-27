@@ -70,8 +70,20 @@ cmake --build build-native --parallel 4
 OMP_NUM_THREADS=4 ctest --test-dir build-native --output-on-failure
 ```
 
-CMake consumers can link to the `vlasolver` target. The C++ tests check
-advection and Poisson convergence in memory. File output uses Python and h5py.
+Install the standalone library, headers and CMake package into a fresh prefix.
+The bundled build installs Kokkos and KokkosKernels there too.
+
+```bash
+cmake --install build-native --prefix "$PWD/build-install"
+cmake -S tests/consumer -B build-consumer -DCMAKE_PREFIX_PATH="$PWD/build-install"
+cmake --build build-consumer
+build-consumer/consumer
+```
+
+Downstream projects use `find_package(vlasolver CONFIG REQUIRED)` and
+`target_link_libraries(my_app PRIVATE vlasolver::vlasolver)`. For an external
+build, keep the same Kokkos prefix discoverable when configuring the consumer.
+Python installs contain the runtime library and extension only.
 
 ### Running an Example
 
@@ -99,54 +111,71 @@ on reruns and other files in the directory are preserved.
 
 ### Running on an HPC Cluster
 
-Use the [native Python build](#native-python-build) with the `io` extra on a
-shared filesystem. Match the architecture to the allocated GPU. For an A100,
-adjust the account and partition in [run.sh](run.sh) and submit from the repository root.
+Install on a filesystem shared with the compute nodes. Load the same compiler,
+CUDA and external Kokkos modules when building and running. For an A100, from
+the checkout with a fresh Python 3.14 environment:
 
 ```bash
-CMAKE_ARGS="-DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE80=ON" uv sync --extra io
-sbatch run.sh star --ci
+uv venv --python 3.14
+source .venv/bin/activate
+CMAKE_ARGS="-DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE80=ON" uv --no-config pip install ".[io]"
 ```
 
-The job uses the synced environment. With no arguments it runs the full star case.
+Inside a single-GPU Slurm allocation, activate that environment and check
+library discovery on the compute node before starting a long run.
+
+```bash
+source .venv/bin/activate
+export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}
+srun --ntasks=1 python -c 'import vlasolver as vls; print(vls.backend)'
+srun --ntasks=1 python examples/star/main.py --ci
+```
+
+Expect `Cuda` and snapshots under `data/ci/star/`. For your own driver, save
+the [callback example](#running-a-python-simulation) as `main.py` and run
+`srun --ntasks=1 python main.py`. Each task starts an independent simulation.
+For batch jobs, adjust the account and partition in [run.sh](run.sh) and run
+`sbatch run.sh star --ci` from the checkout. Omit `--ci` for the full case.
 
 ## Native Python build
 
-Use Python 3.14 and a C++20 compiler with OpenMP support. The first build downloads
-Kokkos and KokkosKernels 4.7.04 and compiles them with position-independent code.
-Only the optional Python I/O extra requires h5py.
+Use Python 3.14, a C++20 compiler with OpenMP, and CMake 3.22 or newer.
+The default source build downloads Kokkos and KokkosKernels 4.7.04 and builds
+both with position-independent code. For a regular install, activate a fresh
+virtual environment, choose one configuration below, then run **one** installer
+from the checkout. Use a new shell when switching configurations.
 
-```bash
-uv sync
-uv run --no-sync python -c "from vlasolver import _core; print(_core.backend)"
+| Build | Environment before installing |
+|---|---|
+| OpenMP (default) | `unset CMAKE_ARGS` |
+| CUDA (RTX A1000) | `export CMAKE_ARGS="-DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE86=ON"` |
+| External OpenMP | `export Kokkos_ROOT=/path/to/kokkos KokkosKernels_ROOT=/path/to/kokkos-kernels CMAKE_ARGS=-DVLASOLVER_FETCH_KOKKOS=OFF` |
 
-# Add h5py for plotting, checksums and the HDF5 regression tests
-uv sync --extra io
-```
+| Installer | Base | With HDF5 examples and diagnostics |
+|---|---|---|
+| uv | `uv --no-config pip install .` | `uv --no-config pip install ".[io]"` |
+| pip | `python -m pip install .` | `python -m pip install ".[io]"` |
 
-For a regular installation use `pip install .` or `pip install ".[io]"`. Use
-`vlasolver.backend` to check the compiled execution space.
+For a regular uv install, `--no-config` bypasses the checkout’s editable-build
+settings so uv installs build dependencies in an isolated environment.
+Check the installed backend with `python -I -c 'import vlasolver; print(vlasolver.backend)'`.
+Only the `io` extra requires h5py.
 
-For CUDA, put a compatible CUDA toolkit on `PATH` and select one Kokkos GPU
-architecture. The bundled build selects `nvcc_wrapper` before compiler detection.
-Set `NVCC_WRAPPER_DEFAULT_COMPILER` to choose its host compiler.
+- **CUDA** needs `nvcc` on `PATH` and a host compiler supported by the toolkit.
+  Select exactly one GPU architecture. Leave `CXX` unset for automatic wrapper
+  selection. Set `NVCC_WRAPPER_DEFAULT_COMPILER` to select the host compiler.
+- **External packages** must use compatible compilers and backends. Build static
+  libraries with PIC and enable experimental sparse solvers in KokkosKernels.
+  For a common prefix, use `export CMAKE_PREFIX_PATH=/path/to/prefix` instead of the
+  two root variables. For external CUDA, set `export CXX="$Kokkos_ROOT/bin/nvcc_wrapper"`
+  and append the CUDA and matching architecture flags to the external configuration.
+  Keep any required shared libraries visible at runtime.
 
-```bash
-# A100
-CMAKE_ARGS="-DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE80=ON" uv sync
-
-# Existing OpenMP packages, with PIC if static
-CMAKE_PREFIX_PATH=/path/to/prefix CMAKE_ARGS="-DVLASOLVER_FETCH_KOKKOS=OFF" uv sync
-```
-
-For separate installations set `Kokkos_ROOT` and `KokkosKernels_ROOT` in place of
-`CMAKE_PREFIX_PATH`. For external CUDA packages use their matching `CXX` and add
-the CUDA and architecture flags to `CMAKE_ARGS`.
-
-`uv sync` keeps build tools in the environment for automatic rebuilds on import.
-Editable builds under `build-python/` are separated by wheel tag, build type and
-native build settings. Keep the same environment variables for subsequent syncs
-or use `uv run --no-sync` to run the active build.
+For development, `uv sync` or `uv sync --extra io` uses the same build settings
+and keeps build tools available for automatic rebuilds on import. Editable
+builds under `build-python/` are separated by wheel tag, build type and native
+settings. Preserve the environment variables on subsequent syncs or use
+`uv run --no-sync` to run the active build.
 
 ### Running a Python simulation
 
@@ -230,8 +259,8 @@ modules and use the site prefixes instead. Inside a compute allocation, check
 the import and run a single case after building.
 
 ```bash
-uv run --no-sync python -I -c "from vlasolver import _core; print(_core.backend)"
-uv run --no-sync pytest tests -k cylinder
+srun --ntasks=1 .venv/bin/python -I -c "import vlasolver; print(vlasolver.backend)"
+.venv/bin/python -m pytest tests/test_regression.py -k cylinder --runner="srun --ntasks=1"
 ```
 
 ## Advanced

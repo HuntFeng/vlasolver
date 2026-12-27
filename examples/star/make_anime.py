@@ -8,6 +8,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from tqdm import tqdm
 
+from config import parse_config, star as surface
+
 plt.rcParams.update(
     {
         "font.size": 14,
@@ -20,15 +22,13 @@ plt.rcParams.update(
     }
 )
 
-# Animation parameters
-total_steps = 1000
-frame_interval = 10
+cfg = parse_config()
+nx, ny = cfg.n[:2]
+G = cfg.ngc
+total_steps = cfg.total_steps
+frame_interval = cfg.diag_steps
 start_step = 0
-
-# Grid parameters
-nx, ny = 128, 128
-Lx, Ly = 1, 1
-G = 3
+Lx, Ly = cfg.Lx, cfg.Ly
 is_include_star = True
 
 file_path = os.path.dirname(os.path.realpath(__file__))
@@ -40,16 +40,9 @@ y = np.arange(dy / 2 - G * dy, Ly + G * dy, dy)
 X, Y = np.meshgrid(x, y, indexing="ij")
 
 
-def surface(x, y):
-    x0, y0 = 0.5, 0.5
-    rr = np.sqrt(np.power(x - x0, 2) + np.power(y - y0, 2))
-    ang = np.arctan2(y - y0, x - x0)
-    return rr - (0.15 + 0.04 * np.sin(4 * ang))
-
-
 def load_data(step):
     try:
-        with h5py.File(f"{file_path}/../../data/star/output_{step:06d}.h5", "r") as f:
+        with h5py.File(f"{cfg.out_dir}/output_{step:06d}.h5", "r") as f:
             ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
             phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
             Ex = f["VTKHDF/CellData/Ex"][:].reshape(nx + 2 * G, ny + 2 * G)

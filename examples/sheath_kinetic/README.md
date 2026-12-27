@@ -15,7 +15,7 @@ From the repository root, run the example with HDF5 support and plot the final s
 
 ```bash
 uv run python examples/sheath_kinetic/main.py
-uv run --with-requirements examples/sheath_kinetic/requirements.txt python examples/sheath_kinetic/plottings.py
+uv run --with-requirements examples/sheath_kinetic/requirements.txt python examples/sheath_kinetic/make_plots.py
 ```
 
 Both scripts use `config.py`. The default run writes HDF5 snapshots to

@@ -39,18 +39,23 @@ Python 3.14 virtual environment. Use `python` in place of `uv run python` below.
 
 ## Run an example
 
+Each Python example keeps shared settings in its own `config.py`. Run the
+simulation and its plotting or animation scripts from the same directory.
+For a small regression run, pass `--ci` to both the simulation and the
+scripts that read its snapshots.
+
 The cylinder simulation writes HDF5 snapshots to `data/cylinder/`.
 Rerunning replaces snapshots with matching names. The plot uses step 300.
 
 ```bash
 uv run python examples/cylinder/main.py
 uv run --with-requirements examples/cylinder/requirements.txt \
-    python examples/cylinder/plottings.py
+    python examples/cylinder/make_plots.py
 ```
 
 With pip, install the plotting dependencies first with
 `python -m pip install -r examples/cylinder/requirements.txt`, then run
-`python examples/cylinder/plottings.py`.
+`python examples/cylinder/make_plots.py`.
 
 ## Write a simulation
 

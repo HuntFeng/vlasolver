@@ -269,24 +269,17 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    # Must match main.py: R_cyl = 1, mi/me = 100, Ti/Te = 1, and
-    # the grounded wall at 20 lambda_D.
-    params = OMLParameters(
-        a=1.0,
-        rmax=20.0,
-        Tr=1.0,
-        mr=100.0,
-        outer_bc="dirichlet",
-    )
+    from config import Config
+
+    cfg = Config()
+    params = OMLParameters(**cfg.profile_parameters(rmax=cfg.Lx))
 
     if args.write_init:
         # The initial state must cover the whole square, out to the corner at
         # 20 sqrt(2). Solve to rmax = 40 so the domain sees the quasineutral bulk
         # rather than the theory's own wall layer (which carries a net negative
         # charge); the simulation forms its thin layer at the real walls itself.
-        init = solve_oml(
-            OMLParameters(a=params.a, rmax=40.0, Tr=params.Tr, mr=params.mr, outer_bc="dirichlet")
-        )
+        init = solve_oml(OMLParameters(**cfg.profile_parameters()))
         write_profile(init, args.write_init)
         print(f"Wrote {args.write_init}: phi_d = {init.phi_d:.6f}, dphi/dr(a) = {init.sol(params.a)[1]:.6f}")
         raise SystemExit

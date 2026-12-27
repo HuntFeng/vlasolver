@@ -1,9 +1,9 @@
-import os
-
 import h5py
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
 import numpy as np
+
+from config import parse_config
 
 plt.rcParams.update(
     {
@@ -17,22 +17,12 @@ plt.rcParams.update(
     }
 )
 
-# Animation parameters
-total_steps = 40000  # User can modify this
-frame_interval = 400  # User can modify this (step interval between frames)
-start_step = 0  # Starting step
-
-# Grid parameters
-nx, ny, nvx, nvy = 50, 100, 50, 50
-x_min, y_min = 0, 0
-Lx, Ly = 1, 1
-
-vx_min_e, vy_min_e = -4, -5
-Lvx_e, Lvy_e = 8, 10
-# in calculation, the ranges are devided by vr
-vx_min_i, vy_min_i = -4, -15
-Lvx_i, Lvy_i = 8, 16
-G = 3
+cfg = parse_config()
+nx, ny = cfg.nx, cfg.ny
+G = cfg.ngc
+total_steps = cfg.total_steps
+frame_interval = cfg.diag_steps
+start_step = 0
 is_include_ghost = False
 
 
@@ -40,7 +30,7 @@ def load_data(step):
     """Load data for a given step"""
     try:
         with h5py.File(
-            f"{os.path.dirname(os.path.realpath(__file__))}/../../data/sheath_rough_wall/output_{step:06d}.h5",
+            f"{cfg.out_dir}/output_{step:06d}.h5",
             "r",
         ) as f:
             ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
@@ -57,36 +47,10 @@ def load_data(step):
         return None, None, None
 
 
-# Create coordinate arrays
-if is_include_ghost:
-    dx, dy = Lx / nx, Ly / ny
-    x = np.arange(x_min - G * dx + dx / 2, x_min + Lx + G * dx, dx)
-    y = np.arange(y_min - G * dy + dy / 2, y_min + Ly + G * dy, dy)
-    dvx_e, dvy_e = Lvx_e / nvx, Lvy_e / nvy
-    vx_e = np.arange(
-        vx_min_e - G * dvx_e + dvx_e / 2, vx_min_e + Lvx_e + G * dvx_e, dvx_e
-    )
-    vy_e = np.arange(
-        vy_min_e - G * dvy_e + dvy_e / 2, vy_min_e + Lvy_e + G * dvy_e, dvy_e
-    )
-    dvx_i, dvy_i = Lvx_i / nvx, Lvy_i / nvy
-    vx_i = np.arange(
-        vx_min_i - G * dvx_i + dvx_i / 2, vx_min_i + Lvx_i + G * dvx_i, dvx_i
-    )
-    vy_i = np.arange(
-        vy_min_i - G * dvy_i + dvy_i / 2, vy_min_i + Lvy_i + G * dvy_i, dvy_i
-    )
-else:
-    dx, dy = Lx / nx, Ly / ny
-    x = np.arange(x_min + dx / 2, x_min + Lx, dx)
-    y = np.arange(y_min + dy / 2, y_min + Ly, dy)
-
-    dvx_e, dvy_e = Lvx_e / nvx, Lvy_e / nvy
-    vx_e = np.arange(vx_min_e + dvx_e / 2, vx_min_e + Lvx_e, dvx_e)
-    vy_e = np.arange(vy_min_e + dvy_e / 2, vy_min_e + Lvy_e, dvy_e)
-    dvx_i, dvy_i = Lvx_i / nvx, Lvy_i / nvy
-    vx_i = np.arange(vx_min_i + dvx_i / 2, vx_min_i + Lvx_i, dvx_i)
-    vy_i = np.arange(vy_min_i + dvy_i / 2, vy_min_i + Lvy_i, dvy_i)
+# Plot normalized height.
+height = 1.0
+pad = G if is_include_ghost else 0
+y = (np.arange(-pad, ny + pad) + 0.5) * height / ny
 
 # Set up the figure and subplots
 fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8))

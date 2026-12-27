@@ -22,7 +22,7 @@ uv run --with-requirements examples/poisson/requirements.txt python examples/poi
 The solver writes or replaces `poisson_{n}_000000.h5` in this directory for grids
 of size 16, 32, 64, 128 and 256. The plotting script reads all five files.
 Use `--ci` for just the 16 and 32 grids in `data/ci/poisson/`, or
-`--out-dir PATH` to override the solver's output directory.
+`--out-dir PATH` to override the output directory. Pass the same options to both scripts.
 
 The [native test](../../tests/cpp/test_poisson.cpp) checks the two coarsest grids in memory.
 

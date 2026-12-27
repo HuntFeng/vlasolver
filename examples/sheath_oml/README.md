@@ -31,7 +31,7 @@ uv run --with-requirements examples/sheath_oml/requirements.txt python examples/
 ## Analysis
 
 ```bash
-uv run --with-requirements examples/sheath_oml/requirements.txt python examples/sheath_oml/plottings.py
+uv run --with-requirements examples/sheath_oml/requirements.txt python examples/sheath_oml/make_plots.py
 uv run --with-requirements examples/sheath_oml/requirements.txt python examples/sheath_oml/make_anime.py
 ```
 

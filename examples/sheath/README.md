@@ -25,7 +25,7 @@ Append `--ci` for the small regression case. The full run writes to
 ## Analysis
 
 ```bash
-uv run --with-requirements examples/sheath/requirements.txt python examples/sheath/plottings.py        # 1D line plots
+uv run --with-requirements examples/sheath/requirements.txt python examples/sheath/make_plots.py        # 1D line plots
 uv run --with-requirements examples/sheath/requirements.txt python examples/sheath/sheath.py            # ODE comparison with scipy
 ```
 

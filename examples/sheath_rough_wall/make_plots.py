@@ -5,6 +5,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Wedge
 
+from config import parse_config
+
 plt.rcParams.update(
     {
         "font.size": 14,  # Base font size
@@ -17,19 +19,17 @@ plt.rcParams.update(
     }
 )
 
-nx, ny = 50, 100
-nvx, nvy = 50, 50
+cfg = parse_config()
+nx, ny = cfg.nx, cfg.ny
+G = cfg.ngc
+step = cfg.total_steps
+Tr = cfg.Ti / cfg.Te
 x_min, y_min = 0, 0
-Lx, Ly = 1.0, 1.0  # they are 20 in simulation, but normalize them again in plots
-G = 3
-Ti = 0.1  # eV
-Te = 1.0  # eV
-Tr = Ti / Te
+Lx, Ly = 1.0, 1.0  # normalized coordinates
 
-step = 3000
 file_path = os.path.dirname(os.path.realpath(__file__))
 with h5py.File(
-    f"{file_path}/../../data/sheath_rough_wall/output_{step:06d}.h5",
+    f"{cfg.out_dir}/output_{step:06d}.h5",
     "r",
 ) as f:
     ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
@@ -53,10 +53,10 @@ plt.contourf(
 )
 plt.colorbar()
 plt.contour(X, Y, ne, levels=levels, vmin=0, vmax=ne.max(), colors="black", linestyles="solid")
-for xc in np.arange(0.13 * Lx, Lx, 0.24 * Lx, dtype=float):
+for xc in cfg.spike_centers:
     circle = Wedge(
         center=(xc, 0),
-        r=0.06 * Lx,
+        r=cfg.spike_radius,
         theta1=0,
         theta2=180,
         facecolor="white",
@@ -84,10 +84,10 @@ plt.contourf(
 )
 plt.colorbar()
 plt.contour(X, Y, rho, levels=15, colors="black", linestyles="solid")
-for xc in np.arange(0.13 * Lx, Lx, 0.24 * Lx, dtype=float):
+for xc in cfg.spike_centers:
     circle = Wedge(
         center=(xc, 0),
-        r=0.06 * Lx,
+        r=cfg.spike_radius,
         theta1=0,
         theta2=180,
         facecolor="white",
@@ -108,10 +108,10 @@ levels = np.linspace(np.min(phi), np.max(phi), 15)
 plt.contourf(X, Y, phi, levels=levels, cmap="jet")
 plt.colorbar()
 plt.contour(X, Y, phi, levels=levels, colors="black", linestyles="solid")
-for xc in np.arange(0.13 * Lx, Lx, 0.24 * Lx, dtype=float):
+for xc in cfg.spike_centers:
     circle = Wedge(
         center=(xc, 0),
-        r=0.06 * Lx,
+        r=cfg.spike_radius,
         theta1=0,
         theta2=180,
         facecolor="white",

@@ -25,7 +25,7 @@ Append `--ci` for the small regression case. The full run writes to
 ## Analysis
 
 ```bash
-uv run --with-requirements examples/cylinder/requirements.txt python examples/cylinder/plottings.py
+uv run --with-requirements examples/cylinder/requirements.txt python examples/cylinder/make_plots.py
 ```
 
 ## Results

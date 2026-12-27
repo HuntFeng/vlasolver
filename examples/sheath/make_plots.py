@@ -5,6 +5,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_bvp
 
+from config import parse_config
+
 plt.rcParams.update(
     {
         "font.size": 14,  # Base font size
@@ -17,30 +19,26 @@ plt.rcParams.update(
     }
 )
 
-nx, ny, nvx, nvy = 10, 125, 30, 110
+cfg = parse_config()
+nx, ny = cfg.nx, cfg.ny
+G = cfg.ngc
+step = cfg.total_steps
+Tr = cfg.Ti / cfg.Te
 x_min, y_min = 0, 0
-Lx, Ly = 1.0, 1.0  # normalized to 1
-
-vx_min_e, vy_min_e = -4, -5
-Lvx_e, Lvy_e = 8, 10
-# in simulation, the ion velocity ranges are multiplied by vr
-vx_min_i, vy_min_i = -4, -15
-Lvx_i, Lvy_i = 8, 16
-G = 3
-step = 3000
-Te = 1.0  # eV
-Ti = 0.1  # eV
-me = 1.0
-mi = 2 * 1836.0
-mr = mi / me
-Tr = Ti / Te
-vr = np.sqrt(Tr / mr)
-u0 = np.sqrt(Te / mi)
-
+Lx, Ly = 1.0, 1.0  # normalized coordinates
+nvx, nvy = cfg.nvx, cfg.nvy
+vx_min_e, vy_min_e = cfg.electron_origin
+Lvx_e, Lvy_e = cfg.electron_size
+vx_min_i, vy_min_i = cfg.ion_origin
+Lvx_i, Lvy_i = cfg.ion_size
+mr = cfg.mi / cfg.me
+vr = cfg.v_th_i / cfg.v_th_e
+u0 = cfg.u0
+phi_w = cfg.phi_w
 
 file_path = os.path.dirname(os.path.realpath(__file__))
 with h5py.File(
-    f"{file_path}/../../data/sheath/output_{step:06d}.h5",
+    f"{cfg.out_dir}/output_{step:06d}.h5",
     "r",
 ) as f:
     ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
@@ -72,7 +70,6 @@ vy_i = np.arange(
     vy_min_i - G * dvy_i + dvy_i / 2, vy_min_i + Lvy_i + G * dvy_i, dvy_i
 )
 
-phi_w = -np.log(np.sqrt(mr / (2 * np.pi)))
 n_ea = np.zeros(ne.shape[1])
 n_ia = np.zeros(ne.shape[1])
 dvy_i = dvy_i * vr
@@ -100,7 +97,7 @@ n_ea = np.exp(phi_a.mean(axis=0))
 n_ia = 1.0 / np.sqrt(1 - 2 * phi_a.mean(axis=0))
 
 # === 1D potential and density ===
-theoretical_potential = -np.log(np.sqrt(mi / (2 * np.pi * me))) / (2 * Tr)
+theoretical_potential = phi_w / (2 * Tr)
 wall_potential = phi[cx, G] / (2 * Tr)
 print(
     f"theoretical wall potential {theoretical_potential}"
@@ -114,9 +111,8 @@ print(f"simulation wall potential {wall_potential}")
 # equation
 #     d^2 phi / dy^2 = n_e - n_i = exp(phi) - 1/sqrt(1 - 2*phi),
 # with phi = phi_w at the wall and phi = 0 in the bulk.
-Ly_debye = 20.0  # domain length in Debye lengths
+Ly_debye = cfg.Ly  # domain length in Debye lengths
 y_wall = 0.0  # wall surface where the sheath begins (normalized to Ly)
-phi_w = -np.log(np.sqrt(mi / (2 * np.pi * me)))  # wall potential in Te/e
 L_sheath = (1 - y_wall) * Ly_debye  # wall-to-bulk distance in Debye lengths
 
 

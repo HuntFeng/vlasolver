@@ -6,7 +6,7 @@ import math
 
 
 @dataclass(frozen=True)
-class SheathConfig:
+class Config:
     nx: int = 10
     ny: int = 125
     nvx: int = 30
@@ -21,12 +21,29 @@ class SheathConfig:
     Ti: float = 0.1
     shape_factor: float = 2.5
     eps_plasma: float = 1.0
-    eps_wall: float = 1.0
+    eps_wall: float = 4.0
+    y_wall: float = 2.5
 
     dt: float = 0.05
-    total_steps: int = 3000
-    diag_steps: int = 30
-    out_dir: str = "data/sheath"
+    total_steps: int = 30000
+    diag_steps: int = 300
+    out_dir: str = "data/sheath_kinetic"
+
+    # Velocity bounds in thermal speed units.
+    electron_origin = (-4, -5)
+    electron_size = (8, 10)
+    ion_origin = (-4, -15)
+    ion_size = (8, 16)
+
+    @property
+    def electron_grid(self):
+        return (tuple(v * self.v_th_e for v in self.electron_origin),
+                tuple(v * self.v_th_e for v in self.electron_size))
+
+    @property
+    def ion_grid(self):
+        return (tuple(v * self.v_th_i for v in self.ion_origin),
+                tuple(v * self.v_th_i for v in self.ion_size))
 
     @property
     def v_th_e(self):
@@ -43,15 +60,6 @@ class SheathConfig:
     @property
     def phi_w(self):
         return -math.log(math.sqrt(self.mi / (2 * math.pi * self.me)))
-
-
-@dataclass(frozen=True)
-class Config(SheathConfig):
-    y_wall: float = 2.5
-    eps_wall: float = 4.0
-    total_steps: int = 30000
-    diag_steps: int = 300
-    out_dir: str = "data/sheath_kinetic"
 
 
 def parse_config():

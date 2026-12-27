@@ -1,11 +1,11 @@
-import os
-
 import h5py
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm
 import numpy as np
 from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
 from matplotlib.ticker import LogLocator, LogFormatter
+
+from config import G, ORIGIN, SIZE, parse_config, surface
 
 plt.rcParams.update(
     {
@@ -19,27 +19,16 @@ plt.rcParams.update(
     }
 )
 
-def surface(x, y):
-    rr = np.sqrt((x - x0) ** 2 + (y - y0) ** 2)
-    ang = np.arctan2(y - y0, x - x0)
-    return rr - (0.5 + 0.15 * np.sin(5 * ang))
-
-file_path = os.path.dirname(os.path.realpath(__file__))
-G = 3
-
-x0 = 0.02 * np.sqrt(5)
-y0 = 0.02 * np.sqrt(3)
+file_path, resolutions = parse_config()
+n_range = np.array(resolutions)
 eps_safe = 1e-30
-n_range = 2 ** np.arange(4, 9, dtype=int)
 errors_u = np.zeros(n_range.size)
 errors_du = np.zeros(n_range.size)
 for i, n in enumerate(n_range):
-    nx = n 
-    ny = n
-    dx = 2.0 / nx
-    dy = 2.0 / ny
-    x = np.arange(-1.0 + dx / 2 -G*dx, 1.0 + dx / 2 + G*dx, dx)
-    y = np.arange(-1.0 + dy / 2 -G*dy, 1.0 + dy / 2 + G*dy, dy)
+    nx = ny = n
+    centers = (np.arange(-G, n + G) + 0.5) / n
+    x = ORIGIN[0] + SIZE[0] * centers
+    y = ORIGIN[1] + SIZE[1] * centers
     with h5py.File(
         f"{file_path}/poisson_{n}_000000.h5",
         "r",
@@ -113,7 +102,7 @@ ax = plt.gca()
 ax.xaxis.set_major_locator(LogLocator(base=2.0))
 plt.xticks(h_values, h_labels)
 plt.xlabel("$h$")
-plt.ylabel("$\|u - u_{exact}\|_\infty$")
+plt.ylabel(r"$\|u - u_{exact}\|_\infty$")
 plt.legend()
 plt.title("Convergence of $u$")
 plt.savefig(f"{file_path}/convergence_poisson_solution.png")
@@ -124,7 +113,7 @@ ax = plt.gca()
 ax.xaxis.set_major_locator(LogLocator(base=2.0))
 plt.xticks(h_values, h_labels)
 plt.xlabel("$h$")
-plt.ylabel("$\|u - u_{exact}\|_\infty$")
+plt.ylabel(r"$\|u - u_{exact}\|_\infty$")
 plt.legend()
 plt.title("Convergence of $\\nabla u$")
 plt.savefig(f"{file_path}/convergence_poisson_gradient.png")

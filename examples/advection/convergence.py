@@ -4,13 +4,11 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
-file_path = os.path.dirname(os.path.realpath(__file__))
-Lx, Ly = 1.0, 0.5
-G = 3
+from config import CENTER_X, G, Lx, Ly, RADIUS, archive_dir, resolutions
 
-outputs = list(filter(lambda name: name.startswith("output"), os.listdir(file_path)))
+outputs = list(filter(lambda name: name.startswith("output"), os.listdir(archive_dir)))
 outputs = sorted(outputs, key=lambda name: int(name.split("_")[1]))
-n_range = 2 ** np.arange(4, 8, dtype=int)
+n_range = np.array(resolutions)
 errors_ni_0 = np.zeros(n_range.size)
 errors_ni_mid = np.zeros(n_range.size)
 
@@ -29,7 +27,7 @@ for i, n in enumerate(n_range):
     x = np.arange(dx / 2 - G * dx, Lx + G * dx, dx)
     y = np.arange(dy / 2 - G * dy, Ly + G * dy, dy)
     with h5py.File(
-        f"{file_path}/{outputs[i]}",
+        f"{archive_dir}/{outputs[i]}",
         "r",
     ) as f:
         ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
@@ -40,8 +38,8 @@ for i, n in enumerate(n_range):
     CFL = 1.0
     dt = CFL * dx / 1.0
     ni_exact = np.exp(-(((X - 0.2 - 0.1 * total_step * dt) / 0.05) ** 2))
-    ni_exact[(X - 0.375) ** 2 + Y**2 <= 0.125**2] = 0
-    ni_exact[(X > 0.375) & (Y <= 0.125)] = 0
+    ni_exact[(X - CENTER_X) ** 2 + Y**2 <= RADIUS**2] = 0
+    ni_exact[(X > CENTER_X) & (Y <= RADIUS)] = 0
 
     norm = np.inf
     ni_exact_0 = ni_exact[G:-G, G]

@@ -5,6 +5,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Wedge
 
+from config import CENTER_X, RADIUS, parse_config
+
 plt.rcParams.update(
     {
         "font.size": 14,  # Base font size
@@ -17,15 +19,16 @@ plt.rcParams.update(
     }
 )
 
-nx, ny = 160, 50
-Lx, Ly = 1, 0.5
-G = 3
+cfg = parse_config()
+nx, ny = cfg.n[:2]
+G = cfg.ngc
+step = cfg.total_steps
+Lx, Ly = cfg.Lx, cfg.Ly
 is_include_circle = True
 
-step = 300
 file_path = os.path.dirname(os.path.realpath(__file__))
 with h5py.File(
-    f"{file_path}/../../data/cylinder/output_{step:06d}.h5",
+    f"{cfg.out_dir}/output_{step:06d}.h5",
     "r",
 ) as f:
     ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
@@ -44,8 +47,8 @@ plt.colorbar(c)
 plt.title("$n_i$")
 if is_include_circle:
     circle = Wedge(
-        center=(0.375, 0),
-        r=0.125,
+        center=(CENTER_X, 0),
+        r=RADIUS,
         theta1=0,
         theta2=180,
         facecolor="white",
@@ -53,8 +56,8 @@ if is_include_circle:
         linewidth=2,
     )
     ax.add_patch(circle)
-ax.set_xlim(0, 1)
-ax.set_ylim(0, 0.5)
+ax.set_xlim(0, Lx)
+ax.set_ylim(0, Ly)
 ax.set_xlabel("$x/L_x$")
 ax.set_ylabel("$y/L_x$")
 plt.tight_layout()
@@ -66,8 +69,8 @@ plt.colorbar(c)
 plt.title("$e\\phi/2k_BT_i$")
 if is_include_circle:
     circle = Wedge(
-        center=(0.375, 0),
-        r=0.125,
+        center=(CENTER_X, 0),
+        r=RADIUS,
         theta1=0,
         theta2=180,
         facecolor="white",
@@ -75,8 +78,8 @@ if is_include_circle:
         linewidth=2,
     )
     ax.add_patch(circle)
-ax.set_xlim(0, 1)
-ax.set_ylim(0, 0.5)
+ax.set_xlim(0, Lx)
+ax.set_ylim(0, Ly)
 ax.set_xlabel("$x/L_x$")
 ax.set_ylabel("$y/L_x$")
 plt.tight_layout()
@@ -88,8 +91,8 @@ plt.colorbar(c)
 plt.title("$eE_x/m_ev_{th,e}\\omega_{pe}$")
 if is_include_circle:
     circle = Wedge(
-        center=(0.375, 0),
-        r=0.125,
+        center=(CENTER_X, 0),
+        r=RADIUS,
         theta1=0,
         theta2=180,
         facecolor="white",
@@ -106,7 +109,7 @@ plt.savefig(f"{file_path}/electric_field.png")
 
 plt.figure()
 plt.plot(x, Ex[:, G], "o-", label="$y=0$")
-plt.plot(x, Ex[:, -G], "o-", label="$y=0.5$")
+plt.plot(x, Ex[:, -G], "o-", label=f"$y={Ly:g}$")
 plt.xlabel("$x/L_x$")
 plt.ylabel("$E_x$")
 plt.legend()
@@ -115,7 +118,7 @@ plt.savefig(f"{file_path}/electric_field_profiles.png")
 
 plt.figure()
 plt.plot(x, phi[:, G], "o-", label="$y=0$")
-plt.plot(x, phi[:, -G], "o-", label="$y=0.5$")
+plt.plot(x, phi[:, -G], "o-", label=f"$y={Ly:g}$")
 plt.xlabel("$x/L_x$")
 plt.ylabel("$\\phi$")
 plt.legend()

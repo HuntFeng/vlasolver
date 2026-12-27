@@ -1,20 +1,16 @@
 """Generate the Cho et al. Example 4.2 fields used by convergence.py."""
 
-import argparse
-from pathlib import Path
-
 import numpy as np
 import vlasolver as vls
 from vlasolver.io import HDF5Writer
 
+from config import G, ORIGIN, SIZE, parse_config, surface
+
 
 def solve(n):
-    g = 3
-    grid = vls.Grid(n=(n, n, 1, 1), ngc=g, origin=(-1., -1.), size=(2., 2.))
+    grid = vls.Grid(n=(n, n, 1, 1), ngc=G, origin=ORIGIN, size=SIZE)
     x, y = grid.centers()
-    dx = x - 0.02 * np.sqrt(5)
-    dy = y - 0.02 * np.sqrt(3)
-    eta = np.hypot(dx, dy) - (0.5 + 0.15 * np.sin(5 * np.arctan2(dy, dx)))
+    eta = surface(x, y)
 
     # Even resolutions keep the logarithmic singularity off cell centers.
     r2 = x**2 + y**2
@@ -29,14 +25,10 @@ def solve(n):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ci", action="store_true", help="run only the two coarsest grids")
-    parser.add_argument("--out-dir", type=Path)
-    args = parser.parse_args()
-    out_dir = args.out_dir or (Path("data/ci/poisson") if args.ci else Path(__file__).resolve().parent)
+    out_dir, resolutions = parse_config()
     out_dir.mkdir(parents=True, exist_ok=True)
     with vls.session():
-        for n in (16, 32) if args.ci else (16, 32, 64, 128, 256):
+        for n in resolutions:
             phi, field = solve(n)
             with HDF5Writer(out_dir, prefix=f"poisson_{n}", async_write=False) as writer:
                 writer.write(0, {"phi": phi, "Ex": field[..., 0], "Ey": field[..., 1]})

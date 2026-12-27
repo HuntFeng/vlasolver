@@ -1,10 +1,13 @@
-import os
-
 import h5py
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Wedge
+
+from config import (
+    CENTER_X, G, Lx, Ly, RADIUS, archive_dir, is_include_circle, nx, ny,
+    animation_dir, frame_interval, start_step, total_steps,
+)
 
 plt.rcParams.update(
     {
@@ -18,26 +21,15 @@ plt.rcParams.update(
     }
 )
 
-# Animation parameters
-total_steps = 1536  # User can modify this
-frame_interval = 150  # User can modify this (step interval between frames)
-start_step = 0  # Starting step
-is_include_circle = True  # User can modify this (whether to include the circle)
-
-# Grid parameters
-nx, ny = 256 * 2, 256
 x_min, y_min = 0, 0
-Lx, Ly = 1, 0.5
 dx, dy = Lx / nx, Ly / ny
-G = 3
-file_path = os.path.dirname(os.path.realpath(__file__))
 
 
 def load_data(step):
     """Load data for a given step"""
     try:
         with h5py.File(
-            f"{file_path}/../../data/advection/output_{ny}_{step:04d}.h5",
+            f"{animation_dir}/output_{ny}_{step:04d}.h5",
             "r",
         ) as f:
             ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
@@ -59,8 +51,8 @@ fig, ax = plt.subplots()
 pmesh = ax.pcolormesh(X, Y, ni, cmap="jet")
 if is_include_circle:
     circle = Wedge(
-        center=(0.375, 0),
-        r=0.125,
+        center=(CENTER_X, 0),
+        r=RADIUS,
         theta1=0,
         theta2=180,
         facecolor="white",
@@ -78,9 +70,9 @@ def animate(frame):
     current_step = start_step + frame * frame_interval
     ni = load_data(current_step)
     if ni is None:
-        return ni_plot
+        return (pmesh,)
     pmesh.set_array(ni)
-    ax.set_title(f"Density, Step: {current_step})")
+    ax.set_title(f"Density, Step: {current_step}")
 
     return (pmesh,)
 
@@ -93,6 +85,6 @@ anim = animation.FuncAnimation(
     fig, animate, frames=num_frames, interval=100, repeat=True
 )
 
-anim.save(f"{file_path}/advection.mp4")
+anim.save(f"{archive_dir}/advection.mp4")
 
 plt.show()

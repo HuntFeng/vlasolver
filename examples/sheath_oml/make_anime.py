@@ -9,6 +9,8 @@ import numpy as np
 from sheath_oml import OMLParameters, solve_oml
 from tqdm import tqdm
 
+from config import parse_config
+
 plt.rcParams.update(
     {
         "font.size": 14,
@@ -21,17 +23,14 @@ plt.rcParams.update(
     }
 )
 
-# Animation parameters
-total_steps = 2000
-frame_interval = 20
+cfg = parse_config()
+nx, ny = cfg.n[:2]
+G = cfg.ngc
+total_steps = cfg.total_steps
+frame_interval = cfg.diag_steps
 start_step = 0
-
-# Grid parameters
-# quarter domain [0, 20]^2, cylinder at the origin (see main.py)
-nx, ny = 64, 64
-Lx, Ly = 20, 20
+Lx, Ly = cfg.Lx, cfg.Ly
 x_min, y_min = 0, 0
-G = 3
 is_include_circle = True
 
 file_path = os.path.dirname(os.path.realpath(__file__))
@@ -44,13 +43,13 @@ X, Y = np.meshgrid(x, y, indexing="ij")
 
 
 def surface(x, y):
-    return x**2 + y**2 - 1.0**2
+    return x**2 + y**2 - cfg.radius**2
 
 
 def load_data(step):
     try:
         with h5py.File(
-            f"{file_path}/../../data/sheath_oml/output_{step:06d}.h5", "r"
+            f"{cfg.out_dir}/output_{step:06d}.h5", "r"
         ) as f:
             ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
             ne = f["VTKHDF/CellData/ne"][:].reshape(nx + 2 * G, ny + 2 * G)
@@ -66,21 +65,13 @@ def draw_circle(ax):
 
 
 # Radial cut along +x through the first interior row (y = dy/2), interior cells
-# only (matching plottings.py)
+# only (matching make_plots.py)
 jc = G
 cut = (x > 0) & (x < x_min + Lx)
 r_cut = np.hypot(x[cut], y[jc])
 
-# Analytical OML profiles (same parameters as plottings.py)
-sol = solve_oml(
-    OMLParameters(
-        a=1.0,
-        rmax=x_min + 40,  # grounded wall where the cut meets the domain boundary
-        Tr=1,
-        mr=100,  # mi / me
-        outer_bc="dirichlet",
-    )
-)
+# Analytical OML profiles (same parameters as make_plots.py)
+sol = solve_oml(OMLParameters(**cfg.profile_parameters()))
 r_a = np.linspace(sol.params.a, sol.params.rmax, 1000)
 phi_a = sol.sol(r_a)[0]
 ni_a, ne_a = sol.density(r_a)

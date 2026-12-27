@@ -1,26 +1,12 @@
-import argparse
-
 import numpy as np
 import vlasolver as vls
 from vlasolver import bc
 
-
-def star(x, y):
-    radius = np.sqrt((x - 0.5)**2 + (y - 0.5)**2)
-    angle = np.arctan2(y - 0.5, x - 0.5)
-    return radius - (0.15 + 0.04 * np.sin(4 * angle))
+from config import star, parse_config
 
 
-def run(ci):
-    if ci:
-        n = (32, 32, 16, 16)
-        total_steps, diag_steps = 4, 2
-        path = "data/ci/star"
-    else:
-        n = (128, 128, 120, 50)
-        total_steps, diag_steps = 1000, 10
-        path = "data/star"
-    grid = vls.Grid(n=n, ngc=3, origin=(0., 0.), size=(1., 1.))
+def run(cfg):
+    grid = vls.Grid(n=cfg.n, ngc=cfg.ngc, origin=(0., 0.), size=(cfg.Lx, cfg.Ly))
     ion = vls.Species("i", 1., 1., 1., (-5., -7.), (20., 14.))
     sim = vls.Simulation(grid, [ion], electrons="boltzmann")
     g = grid.ngc
@@ -35,20 +21,16 @@ def run(ci):
     sim.add(bc.ReflectingY())
     sim.add(bc.Potential(x_low="dirichlet", object_value=-10 / 0.3))
     sim.set_poisson_solver(vls.Poisson2ndOrder())
-    sim.dt = 5e-4
+    sim.dt = cfg.dt
     sim.add_diagnostic(vls.Diagnostic(
         fields=["ni", "phi", "Ex", "Ey"],
-        period=diag_steps, path=path,
-        attrs=dict(out_dir=path, Lx=grid.size[0], Ly=grid.size[1],
-                   total_steps=total_steps, diag_steps=diag_steps),
+        period=cfg.diag_steps, path=cfg.out_dir, attrs=cfg,
     ))
     sim.initialize()
-    sim.run(total_steps)
+    sim.run(cfg.total_steps)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--ci", action="store_true", help="use the small regression case")
-    args = parser.parse_args()
+    config = parse_config()
     with vls.session():
-        run(args.ci)
+        run(config)

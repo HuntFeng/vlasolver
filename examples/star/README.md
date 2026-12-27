@@ -26,7 +26,7 @@ Append `--ci` for the small regression case. The full run writes to
 ## Analysis
 
 ```bash
-uv run --with-requirements examples/star/requirements.txt python examples/star/plottings.py
+uv run --with-requirements examples/star/requirements.txt python examples/star/make_plots.py
 uv run --with-requirements examples/star/requirements.txt python examples/star/make_anime.py   # generate star.mp4
 ```
 

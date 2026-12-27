@@ -6,6 +6,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Wedge
 from sheath_oml import OMLParameters, solve_oml
+from config import parse_config
+
 plt.rcParams.update(
     {
         "font.size": 14,  # Base font size
@@ -19,31 +21,31 @@ plt.rcParams.update(
 )
 
 # quarter domain [0, 20]^2, cylinder at the origin (see main.py)
-nx, ny = 64, 64
+cfg = parse_config()
+nx, ny = cfg.n[:2]
+G = cfg.ngc
+Lx, Ly = cfg.Lx, cfg.Ly
 x_min, y_min = 0, 0
-Lx, Ly = 20, 20
-G = 3
 is_include_circle = True
 
 # Due to the initial unbalance, the potential rings at the box-scale 
 # electron plasma oscillation (period ~6 / omega_pe, decay time ~70 / omega_pe), 
 # All fields below are time averaged to save simulation time
 # (None = last output). Skip the initial transient, and cover several periods.
-data_folder = "sheath_oml"
-avg_start_step = 100
+avg_start_step = cfg.avg_start_step
 avg_end_step = None
 ringing_period = 2 * np.pi  # ~1 / omega_pe, for reporting the window length only
 
 file_path = os.path.dirname(os.path.realpath(__file__))
 # the writer zero-pads the step to the width of total_steps, so match any padding
 outputs = {}
-for path in glob.glob(f"{file_path}/../../data/{data_folder}/output_*.h5"):
+for path in glob.glob(f"{cfg.out_dir}/output_*.h5"):
     outputs[int(os.path.basename(path)[len("output_") : -len(".h5")])] = path
 steps = sorted(
     s for s in outputs if s >= avg_start_step and (avg_end_step is None or s <= avg_end_step)
 )
 if not steps:
-    raise FileNotFoundError(f"no outputs in data/{data_folder} within the averaging window")
+    raise FileNotFoundError(f"no outputs in {cfg.out_dir} within the averaging window")
 
 fields = {"ni": 0.0, "ne": 0.0, "phi": 0.0, "ni_bound": 0.0}
 for s in steps:
@@ -74,7 +76,7 @@ plt.title(f"$n_i$, {avg_label}", fontsize=12)
 if is_include_circle:
     circle = Wedge(
         center=(0, 0),
-        r=1,
+        r=cfg.radius,
         theta1=0,
         theta2=90,
         facecolor="white",
@@ -96,7 +98,7 @@ plt.title(f"$\\rho$, {avg_label}", fontsize=12)
 if is_include_circle:
     circle = Wedge(
         center=(0, 0),
-        r=1,
+        r=cfg.radius,
         theta1=0,
         theta2=90,
         facecolor="white",
@@ -118,7 +120,7 @@ plt.title(f"$e\\phi/k_BT_e$, {avg_label}", fontsize=12)
 if is_include_circle:
     circle = Wedge(
         center=(0, 0),
-        r=1,
+        r=cfg.radius,
         theta1=0,
         theta2=90,
         facecolor="white",
@@ -139,13 +141,7 @@ jc = G
 cut = (x > 0) & (x < x_min + Lx)
 r_cut = np.hypot(x[cut], y[jc])
 
-params = OMLParameters(
-    a=1.0,
-    rmax=x_min + 40,  # grounded wall where the cut meets the domain boundary
-    Tr=1,
-    mr=100,  # mi / me
-    outer_bc="dirichlet",
-)
+params = OMLParameters(**cfg.profile_parameters())
 sol = solve_oml(params)
 
 xx = np.linspace(

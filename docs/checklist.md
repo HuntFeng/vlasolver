@@ -285,10 +285,10 @@ native validation. Phase 4 removes the legacy writer once every driver has a rep
 - [x] `SurfaceCharge` targets object 0 by default
 
 **3.5 First Python example**
-- [ ] `examples/sheath_kinetic/config.py` (dataclass)
-- [ ] Register the writer and progress logger in `examples/sheath_kinetic/main.py`
-- [ ] `plottings.py` reads the config and cross-checks the HDF5 attributes
-- [ ] Regression test runs the Python version and passes
+- [x] `examples/sheath_kinetic/config.py` (dataclass)
+- [x] Register the writer and progress logger in `examples/sheath_kinetic/main.py`
+- [x] `plottings.py` reads the config and cross-checks the HDF5 attributes
+- [x] Regression test runs the Python version and passes
 
 ## Phase 4: Port the remaining examples
 

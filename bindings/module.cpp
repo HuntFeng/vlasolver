@@ -253,17 +253,20 @@ NB_MODULE(_core, m) {
                 names.push_back(name);
             return names;
         })
-        .def("add", [](Sim& s, std::shared_ptr<Hook> hook) {
+        .def("add", [](Sim& s, std::shared_ptr<Hook> hook, bool deposit_at_solve) {
             if (s.initialized())
                 throw std::runtime_error("Register hooks before initialization");
             if (auto* charge = dynamic_cast<SurfaceCharge*>(hook.get())) {
                 s.add_hook(Stage::JumpConditions, charge->jump_conditions());
-                s.add_hook(Stage::StepEnd, hook);
-            } else if (dynamic_cast<bc::PotentialBC*>(hook.get()))
+                // Publish the previous charge before sampling the initial or half-step flux.
+                s.add_hook(deposit_at_solve ? Stage::JumpConditions : Stage::StepEnd, hook);
+            } else if (deposit_at_solve)
+                throw nb::value_error("deposit_at_solve requires SurfaceCharge");
+            else if (dynamic_cast<bc::PotentialBC*>(hook.get()))
                 s.add_hook(Stage::PotentialBC, hook);
             else
                 s.add_hook(Stage::ParticleBC, hook);
-        })
+        }, "hook"_a, nb::kw_only(), "deposit_at_solve"_a = false)
         .def("set_poisson_solver", [](Sim& s, const Solver& config) {
             if (s.initialized())
                 throw std::runtime_error("Set the solver before initialization");

@@ -23,6 +23,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -115,4 +116,21 @@ def test_regression(case, build_dir, runner, rtol, update_references, tmp_path):
     if not ref_path.exists():
         pytest.fail(f"no reference {ref_path}; run with --update-references")
     errors = compare(actual, json.loads(ref_path.read_text()), rtol)
+    assert not errors, "\n".join(errors[:50])
+
+
+def test_sheath_kinetic_python(tmp_path, runner, rtol):
+    """Check the Python port against the same immutable C++ reference."""
+    script = ROOT / "examples/sheath_kinetic/main.py"
+    env = dict(os.environ)
+    env.setdefault("OMP_NUM_THREADS", "4")
+    proc = subprocess.run(
+        [*runner, sys.executable, str(script), "--ci"], cwd=tmp_path, env=env,
+        capture_output=True, text=True, timeout=600,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert re.findall(r"^step (\d+) t=", proc.stderr, re.MULTILINE) == ["10", "20"]
+    actual = checksum_dir(tmp_path / "data/ci/sheath_kinetic")
+    expected = json.loads((REFERENCE_DIR / "sheath_kinetic.json").read_text())
+    errors = compare(actual, expected, rtol)
     assert not errors, "\n".join(errors[:50])

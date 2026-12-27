@@ -1,9 +1,12 @@
-import os
+from dataclasses import asdict
+from pathlib import Path
 
 import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_bvp
+
+from config import parse_config
 
 plt.rcParams.update(
     {
@@ -17,41 +20,22 @@ plt.rcParams.update(
     }
 )
 
-nx, ny = 10, 125
-x_min, y_min = 0, 0
-Lx, Ly = 1.0, 1.0  # normalized to 1
-G = 3
-step = 23000
-Te = 1.0  # eV
-Ti = 0.1  # eV
-me = 1.0
-mi = 2 * 1836.0
-mr = mi / me
-Tr = Ti / Te
-vr = np.sqrt(Tr / mr)
-u0 = np.sqrt(Te / mi)
+cfg = parse_config()
+path = Path(cfg.out_dir) / f"output_{cfg.total_steps:0{cfg.digits}d}.h5"
+with h5py.File(path, "r") as f:
+    for key, expected in asdict(cfg).items():
+        actual = f.attrs.get(key)
+        if actual != expected:
+            raise ValueError(f"{path}: expected {key}={expected!r}, found {actual!r}")
+    shape = (cfg.nx + 2 * cfg.ngc, cfg.ny + 2 * cfg.ngc)
+    phi = f["VTKHDF/CellData/phi"][:].reshape(shape)
 
-
-file_path = os.path.dirname(os.path.realpath(__file__))
-with h5py.File(
-    f"{file_path}/../../data/sheath_kinetic/output_{step:05d}.h5",
-    "r",
-) as f:
-    ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
-    ne = f["VTKHDF/CellData/ne"][:].reshape(nx + 2 * G, ny + 2 * G)
-    phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
-
-# Always include ghost cells
-dx, dy = Lx / nx, Ly / ny
-x = np.arange(x_min - G * dx + dx / 2, x_min + Lx + G * dx, dx)
-y = np.arange(y_min - G * dy + dy / 2, y_min + Ly + G * dy, dy)
-
-# === 1D potential and density ===
-theoretical_potential = -np.log(np.sqrt(mi / (2 * np.pi * me))) / (2 * Tr)
-wall_potential = phi[phi.shape[0] // 2, G] / (2 * Tr)
-print(
-    f"theoretical wall potential {theoretical_potential}"
-)
+# Cell centers in units of the domain length, including ghosts.
+y = (np.arange(shape[1]) - cfg.ngc + 0.5) / cfg.ny
+Tr = cfg.Ti / cfg.Te
+theoretical_potential = cfg.phi_w / (2 * Tr)
+wall_potential = phi[cfg.ngc + cfg.nx // 2, cfg.ngc] / (2 * Tr)
+print(f"theoretical wall potential {theoretical_potential}")
 print(f"simulation wall potential {wall_potential}")
 
 # === Analytical sheath potential ===
@@ -61,10 +45,9 @@ print(f"simulation wall potential {wall_potential}")
 # equation
 #     d^2 phi / dy^2 = n_e - n_i = exp(phi) - 1/sqrt(1 - 2*phi),
 # with phi = phi_w at the wall and phi = 0 in the bulk.
-Ly_debye = 20.0  # domain length in Debye lengths (input.ini: Ly = 20)
-y_wall = 2.5 / 20  # wall surface where the sheath begins (normalized to Ly)
-phi_w = -np.log(np.sqrt(mi / (2 * np.pi * me)))  # wall potential in Te/e
-L_sheath = (1 - y_wall) * Ly_debye  # wall-to-bulk distance in Debye lengths
+y_wall = cfg.y_wall / cfg.Ly
+phi_w = cfg.phi_w
+L_sheath = cfg.Ly - cfg.y_wall
 
 
 def sheath_ode(s, y):
@@ -92,18 +75,18 @@ if not sol.success:
     print(sol.message)
 
 s_plot = np.linspace(0.0, L_sheath, 1000)
-y_analytic = y_wall + s_plot / Ly_debye
+y_analytic = y_wall + s_plot / cfg.Ly
 phi_analytic = sol.sol(s_plot)[0] / (2 * Tr)
 plt.figure(figsize=(12, 5))
 phi_norm = phi.mean(axis=0) / (2 * Tr)
 plt.plot(y, phi_norm, "o", label="$\\phi$ (sim)")
 plt.plot(y_analytic, phi_analytic, "-", color="red", label="$\\phi$ (analytic)")
-plt.ylim(wall_potential*1.1, 1)
-plt.axvline(2.5 / 20, color="black", linestyle="--")
+plt.ylim(wall_potential * 1.1, 1)
+plt.axvline(y_wall, color="black", linestyle="--")
 plt.xlim(0, 1)
 plt.legend()
 plt.ylabel("$e\\phi/2k_BT_i$")
 plt.xlabel("$y/L_y$")
-plt.savefig(f"{file_path}/potential.png")
+plt.savefig(path.with_name("potential.png"))
 
 plt.show()

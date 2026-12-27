@@ -213,10 +213,10 @@ def solve_oml(params=None):
 
 
 def write_profile(sol, path, num=4001):
-    """Write the OML profile used by main.cpp for the [init] model = oml start.
+    """Write the OML profile used by main.py for the OML start.
 
     CSV with header "r,phi,dphi_dr" on a uniform r grid from a to rmax, so the
-    first row holds phi_d and the slope at the dust. main.cpp sets phi = phi_d
+    first row holds phi_d and the slope at the dust. main.py sets phi = phi_d
     inside the dust, phi = 0 beyond rmax, and the initial surface charge
     sigma = -eps_out * dphi_dr(a).
     """
@@ -265,11 +265,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--write-init",
         metavar="PATH",
-        help="write the profile for main.cpp's [init] model = oml and exit",
+        help="write the profile for main.py's OML and exit",
     )
     args = parser.parse_args()
 
-    # Must match main.cpp / input.ini: R_cyl = 1, mi/me = 100, Ti/Te = 1, and
+    # Must match main.py: R_cyl = 1, mi/me = 100, Ti/Te = 1, and
     # the grounded wall at 20 lambda_D.
     params = OMLParameters(
         a=1.0,

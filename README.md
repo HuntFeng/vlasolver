@@ -56,109 +56,65 @@ command to run it directly.
 ```
 
 The [native Python build](#native-python-build) also supports a minimal install,
-CUDA and external Kokkos packages. The core and Python extension can both build
-without the legacy example dependencies.
-
-### C++ example dependencies
-
-The C++ examples need HDF5, HighFive and INIReader. On Ubuntu 24.04, install
-the system libraries and build HighFive in a local prefix as in
-[CI](.github/workflows/ci.yml).
-
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential cmake curl libhdf5-dev libinih-dev
-mkdir -p build-highfive
-curl -fsSL https://github.com/BlueBrain/HighFive/archive/refs/tags/v2.10.1.tar.gz -o build-highfive/source.tar.gz
-echo "60d66ba1315730494470afaf402bb40300a39eb6ef3b9d67263335a236069cce  build-highfive/source.tar.gz" | sha256sum -c -
-tar -xzf build-highfive/source.tar.gz -C build-highfive
-cmake -S build-highfive/HighFive-2.10.1 -B build-highfive/build \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX="$PWD/build-highfive/prefix" \
-  -DHIGHFIVE_USE_BOOST=OFF -DHIGHFIVE_EXAMPLES=OFF -DHIGHFIVE_UNIT_TESTS=OFF
-cmake --install build-highfive/build
-export CMAKE_PREFIX_PATH="$PWD/build-highfive/prefix${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
-```
-
-Keep the prefix on `CMAKE_PREFIX_PATH` when configuring examples in a new shell.
+CUDA and external Kokkos packages.
 
 ## Usage
 
 ### Building
 
-Build the OpenMP examples with pinned Kokkos and KokkosKernels 4.7.04.
+Build the standalone C++ library and tests with pinned Kokkos and KokkosKernels.
 
 ```bash
-cmake -B build-native -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_FETCH_KOKKOS=ON \
-  -DHIGHFIVE_USE_INSTALL_DEPS=ON
+cmake -B build-native -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_FETCH_KOKKOS=ON
 cmake --build build-native --parallel 4
+OMP_NUM_THREADS=4 ctest --test-dir build-native --output-on-failure
 ```
 
-For the shared library and unit tests alone, use a separate build directory.
-
-```bash
-cmake -B build-core -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_FETCH_KOKKOS=ON \
-  -DVLASOLVER_BUILD_LEGACY_EXAMPLES=OFF
-cmake --build build-core --parallel 4
-ctest --test-dir build-core --output-on-failure
-```
-
-Link CMake consumers to the `vlasolver` target. Call `sim.compute_diagnostics()` to
-refresh `sim.state().diagnostics` in memory. The optional `vlasolver_legacy` target
-provides the HDF5 writer and example output schedule.
+CMake consumers can link to the `vlasolver` target. The C++ tests check
+advection and Poisson convergence in memory. File output uses Python and h5py.
 
 ### Running an Example
 
-Run from the repository root. Use the small input for a quick check.
+Run from the repository root. Use `--ci` for a small regression case.
 
 ```bash
-./build-native/cylinder examples/cylinder/input_ci.ini
+uv run --extra io python examples/cylinder/main.py --ci
 ```
 
-Output is written in HDF5 format to the folder specified in the input file.
+The driver writes snapshots under `data/ci/cylinder/`. Omit `--ci` for the full
+simulation under `data/cylinder/`. The other examples follow the same convention.
+Each script defines its run parameters in Python. Matching snapshots are replaced
+on reruns and other files in the directory are preserved.
 
 ### Available Examples
 
-| Example | Executable | Description |
-|---|---|---|
-| Cylinder | `./build-native/cylinder` | Plasma flow past a charged cylinder (reduced model, 1st-order Poisson) |
-| Star | `./build-native/star` | Plasma flow past a star-shaped obstacle (reduced model, 2nd-order Poisson) |
-| Sheath | `./build-native/sheath` | Plasma sheath formation (full two-species model) |
-| Sheath (Rough Wall) | `./build-native/sheath_rough_wall` | Sheath with a rough wall boundary |
-| Advection | `./build-native/advection` | Pure advection test — Gaussian blob around a cylinder (no Poisson) |
-| Poisson | `./build-native/poisson` | Standalone Poisson interface problem with error analysis |
-
-For advection and Poisson, pass a grid size such as `16`. The other examples
-read an INI file under `examples/<name>/`.
+| Driver | Description |
+|---|---|
+| [cylinder](examples/cylinder/main.py) | Ion beam past a charged cylinder with Boltzmann electrons |
+| [star](examples/star/main.py) | Ion beam past a star with second-order Poisson |
+| [sheath](examples/sheath/main.py) | Kinetic sheath at a fixed wall potential |
+| [sheath_kinetic](examples/sheath_kinetic/main.py) | Charging dielectric wall |
+| [sheath_rough_wall](examples/sheath_rough_wall/main.py) | Sheath around rounded spikes |
+| [sheath_oml](examples/sheath_oml/main.py) | Charging cylinder with orbital-motion-limited inflow |
 
 ### Running on an HPC Cluster
 
-Load your site's compiler, CMake, CUDA and example dependencies. Configure
-a fresh build directory on a filesystem shared with the compute node. This
-example targets an A100. Change `AMPERE80` to match the allocated GPU.
+Use the [native Python build](#native-python-build) with the `io` extra on a
+shared filesystem. Match the architecture to the allocated GPU. For an A100,
+adjust the account and partition in [run.sh](run.sh) and submit from the repository root.
 
 ```bash
-cmake -B build-native-cuda -DCMAKE_BUILD_TYPE=Release \
-  -DVLASOLVER_FETCH_KOKKOS=ON -DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE80=ON \
-  -DHIGHFIVE_USE_INSTALL_DEPS=ON
-sbatch run.sh star examples/star/input_ci.ini
+CMAKE_ARGS="-DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE80=ON" uv sync --extra io
+sbatch run.sh star --ci
 ```
 
-Adjust the account and partition in [run.sh](run.sh) for your cluster. Submit
-from the repository root with the same toolchain available in the job.
-The script builds the selected target and runs it. With no arguments it uses
-`star` and `examples/star/input.ini`. Set `VLASOLVER_BUILD_DIR` to select a
-different configured build. For a local OpenMP smoke test, run
-
-```bash
-VLASOLVER_BUILD_DIR=build-native ./run.sh star examples/star/input_ci.ini
-```
+The job uses the synced environment. With no arguments it runs the full star case.
 
 ## Native Python build
 
 Use Python 3.14 and a C++20 compiler with OpenMP support. The first build downloads
 Kokkos and KokkosKernels 4.7.04 and compiles them with position-independent code.
-The Python build omits the legacy C++ examples and needs no HighFive, HDF5 or INIReader
-development packages.
+Only the optional Python I/O extra requires h5py.
 
 ```bash
 uv sync
@@ -245,13 +201,13 @@ The alternative `vls.Poisson2ndOrder()` requires at least three ghost layers.
 
 ## Native regression tests
 
-After [building the examples](#building), run the C++ tests and all nine toy cases.
+After [building the library and tests](#building), run CTest and the six Python examples.
 
 ```bash
 export OMP_NUM_THREADS=4
 uv sync --locked --no-dev --group test --extra io
 ctest --test-dir build-native --output-on-failure
-uv run --no-sync pytest tests --build-dir build-native --rtol=1e-8
+uv run --no-sync pytest tests --rtol=1e-8
 ```
 
 For CUDA, use a fresh build directory and add the same CUDA and architecture
@@ -275,7 +231,7 @@ the import and run a single case after building.
 
 ```bash
 uv run --no-sync python -I -c "from vlasolver import _core; print(_core.backend)"
-uv run --no-sync pytest tests --build-dir build-native -k advection
+uv run --no-sync pytest tests -k cylinder
 ```
 
 ## Advanced
@@ -286,10 +242,9 @@ Use a separate debug build. For CUDA, add the same GPU options as in the
 [cluster example](#running-on-an-hpc-cluster) and use `cuda-gdb`.
 
 ```bash
-cmake -B build-debug -DCMAKE_BUILD_TYPE=Debug -DVLASOLVER_FETCH_KOKKOS=ON \
-  -DHIGHFIVE_USE_INSTALL_DEPS=ON
-cmake --build build-debug --target cylinder --parallel 4
-gdb --args ./build-debug/cylinder examples/cylinder/input_ci.ini
+cmake -B build-debug -DCMAKE_BUILD_TYPE=Debug -DVLASOLVER_FETCH_KOKKOS=ON
+cmake --build build-debug --target test_advection --parallel 4
+gdb --args ./build-debug/test_advection
 ```
 
 ### Profiling
@@ -298,10 +253,10 @@ With Nsight Systems and Nsight Compute installed, profile a CUDA build.
 
 ```bash
 # Timeline profiling (Nsight Systems)
-nsys profile --stats=true ./build-native-cuda/star ./examples/star/input.ini
+nsys profile --stats=true .venv/bin/python examples/star/main.py --ci
 
 # Kernel-level profiling (Nsight Compute)
-ncu --set full ./build-native-cuda/star ./examples/star/input.ini
+ncu --set full .venv/bin/python examples/star/main.py --ci
 ```
 
 ## Contribution

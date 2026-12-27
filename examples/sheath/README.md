@@ -11,23 +11,22 @@ A **full two-species** (electron + ion) Vlasov-Poisson simulation of a plasma sh
 - **Initial distribution**: Maxwellian for both species
 - **1st-order immersed interface Poisson solver**
 
-## Build
-
-```bash
-cmake -B build && cmake --build build --target sheath
-```
-
 ## Run
 
+From the repository root, run the Python driver with HDF5 support.
+
 ```bash
-build/sheath examples/sheath/input.ini
+uv run --extra io python examples/sheath/main.py
 ```
+
+Append `--ci` for the small regression case. The full run writes to
+`data/sheath/` and the regression case writes to `data/ci/sheath/`.
 
 ## Analysis
 
 ```bash
-python examples/sheath/plottings.py        # 1D line plots
-python examples/sheath/sheath.py            # ODE comparison with scipy
+uv run --extra io python examples/sheath/plottings.py        # 1D line plots
+uv run --extra io python examples/sheath/sheath.py            # ODE comparison with scipy
 ```
 
 ## Results

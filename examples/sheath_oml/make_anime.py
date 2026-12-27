@@ -27,7 +27,7 @@ frame_interval = 20
 start_step = 0
 
 # Grid parameters
-# quarter domain [0, 20]^2, cylinder at the origin (see main.cpp)
+# quarter domain [0, 20]^2, cylinder at the origin (see main.py)
 nx, ny = 64, 64
 Lx, Ly = 20, 20
 x_min, y_min = 0, 0

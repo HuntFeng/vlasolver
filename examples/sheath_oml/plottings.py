@@ -1,4 +1,3 @@
-import configparser
 import glob
 import os
 
@@ -19,7 +18,7 @@ plt.rcParams.update(
     }
 )
 
-# quarter domain [0, 20]^2, cylinder at the origin (see main.cpp)
+# quarter domain [0, 20]^2, cylinder at the origin (see main.py)
 nx, ny = 64, 64
 x_min, y_min = 0, 0
 Lx, Ly = 20, 20
@@ -36,10 +35,6 @@ avg_end_step = None
 ringing_period = 2 * np.pi  # ~1 / omega_pe, for reporting the window length only
 
 file_path = os.path.dirname(os.path.realpath(__file__))
-config = configparser.ConfigParser(inline_comment_prefixes=(";",))
-config.read(f"{file_path}/input.ini")
-dt = config.getfloat("world", "dt")
-
 # the writer zero-pads the step to the width of total_steps, so match any padding
 outputs = {}
 for path in glob.glob(f"{file_path}/../../data/{data_folder}/output_*.h5"):
@@ -57,6 +52,8 @@ for s in steps:
             fields[k] = fields[k] + f[f"VTKHDF/CellData/{k}"][:].reshape(nx + 2 * G, ny + 2 * G)
 ni, ne, phi, ni_bound = (fields[k] / len(steps) for k in ["ni", "ne", "phi", "ni_bound"])
 
+with h5py.File(outputs[steps[0]], "r") as snapshot:
+    dt = snapshot.attrs["dt"]
 t_window = (steps[-1] - steps[0]) * dt
 print(
     f"Averaging {len(steps)} outputs, steps {steps[0]}-{steps[-1]} "

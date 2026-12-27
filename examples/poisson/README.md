@@ -8,31 +8,19 @@ A 2D Poisson equation on $[-1, 1]^2$ with a star-shaped immersed interface:
 
 $$\phi(x,y) = r - (0.5 + 0.15 \sin(5\theta))$$
 
-centered at $(\tfrac{\sqrt{5}}{50}, \tfrac{\sqrt{3}}{50})$. The dielectric permittivity is $1$ (outside) and $10$ (inside). Exact solutions for $u$ and the jump conditions are known analytically, so the numerical solution can be compared directly.
-
-## Build
-
-From the project root:
-
-```bash
-cmake -B build && cmake --build build --target poisson
-```
+centered at $(\tfrac{\sqrt{5}}{50}, \tfrac{\sqrt{3}}{50})$. The dielectric permittivity is $10$ (outside) and $1$ (inside). Exact solutions for $u$ and the jump conditions are known analytically, so the numerical solution can be compared directly.
 
 ## Run
 
-```bash
-./examples/poisson/run.sh
-```
-
-Sweeps resolutions $n = 16, 32, 64, 128, 256$.
-
-## Verify
+After [building the native tests](../../README.md#building), run
 
 ```bash
-python examples/poisson/convergence.py
+OMP_NUM_THREADS=4 ctest --test-dir build-native -R '^poisson$' -V
 ```
 
-The script compares numerical $\phi$ and $\mathbf{E}$ against the exact solution and reports the $L^\infty$ convergence order. Expect roughly 2nd-order for both.
+[The C++ test](../../tests/cpp/test_poisson.cpp) checks errors at resolutions
+16 and 32 in memory. The plots below and the Python plotting scripts in this
+directory refer to archived HDF5 runs.
 
 ## Results
 

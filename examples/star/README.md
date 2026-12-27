@@ -10,25 +10,24 @@ A Vlasov-Poisson simulation of a plasma flowing past a 4-pointed star-shaped die
 - **Interior permittivity**: 1000 (dielectric star), exterior: 1 (plasma)
 - **Star potential**: $\phi = -10/0.3 \approx -33.3$ (fixed Dirichlet)
 - **Boundary conditions**: Ions injected from the left, reflective top/bottom, zero-inflow at right, Neumann at top/bottom
-- **Grid**: $128 \times 128$ spatial, $100 \times 50$ velocity, runs 1,000 steps
-
-## Build
-
-```bash
-cmake -B build && cmake --build build --target star
-```
+- **Grid**: $128 \times 128$ spatial, $120 \times 50$ velocity, runs 1,000 steps
 
 ## Run
 
+From the repository root, run the Python driver with HDF5 support.
+
 ```bash
-build/star examples/star/input.ini
+uv run --extra io python examples/star/main.py
 ```
+
+Append `--ci` for the small regression case. The full run writes to
+`data/star/` and the regression case writes to `data/ci/star/`.
 
 ## Analysis
 
 ```bash
-python examples/star/plottings.py
-python examples/star/make_anime.py   # generate star.mp4
+uv run --extra io python examples/star/plottings.py
+uv run --extra io python examples/star/make_anime.py   # generate star.mp4
 ```
 
 ## Results

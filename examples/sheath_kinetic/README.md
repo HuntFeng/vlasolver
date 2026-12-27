@@ -28,7 +28,7 @@ grid and writes to `data/ci/sheath_kinetic`.
 
 The wall publishes its previous charge before each field solve. Registering
 `SurfaceCharge` with `deposit_at_solve=True` samples the initial and half-step
-flux for the next solve, matching the legacy C++ example.
+flux for the next solve.
 
 ## Results
 

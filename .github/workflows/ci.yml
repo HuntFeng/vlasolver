@@ -49,7 +49,7 @@ jobs:
 
       - name: Build and test the standalone core
         run: |
-          cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_BUILD_LEGACY_EXAMPLES=OFF
+          cmake -B build-openmp -DCMAKE_BUILD_TYPE=Release
           cmake --build build-openmp --parallel 4
           ctest --test-dir build-openmp --output-on-failure
 
@@ -67,25 +67,8 @@ jobs:
           assert _core.backend == "OpenMP", _core.backend
           PY
 
-      - name: Install legacy dependencies for regression tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libhdf5-dev libinih-dev
-          curl -fsSL --retry 3 https://github.com/BlueBrain/HighFive/archive/refs/tags/v2.10.1.tar.gz -o highfive.tar.gz
-          echo "60d66ba1315730494470afaf402bb40300a39eb6ef3b9d67263335a236069cce  highfive.tar.gz" | sha256sum -c -
-          tar -xzf highfive.tar.gz
-          cmake -S HighFive-2.10.1 -B build-highfive -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DHIGHFIVE_USE_BOOST=OFF -DHIGHFIVE_EXAMPLES=OFF -DHIGHFIVE_UNIT_TESTS=OFF \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/legacy"
-          cmake --install build-highfive
-          uv sync --locked --no-dev --group test --extra io
-
-      - name: Build and test legacy examples against the same library
-        run: |
-          cmake -B build-openmp -DVLASOLVER_BUILD_LEGACY_EXAMPLES=ON \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/legacy" -DHIGHFIVE_USE_INSTALL_DEPS=ON
-          cmake --build build-openmp --parallel 4
-          ctest --test-dir build-openmp --output-on-failure
+      - name: Install Python I/O extra
+        run: uv sync --locked --no-dev --group test --extra io
 
       - name: Regression tests
         run: uv run --no-sync pytest tests --rtol=1e-8 -v --durations=10 --basetemp=pytest-tmp

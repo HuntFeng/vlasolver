@@ -1,4 +1,4 @@
-"""End-to-end tests of the installed Python extension, without legacy I/O."""
+"""End-to-end tests of the installed Python extension."""
 
 import subprocess
 import sys
@@ -60,6 +60,8 @@ def test_immersed_hooks_keyword_only():
     bc.AbsorbingWall(species=0)
     with pytest.raises(TypeError):
         bc.AbsorbingWall(0)
+    with pytest.raises(TypeError):
+        vls.CylinderCharge(1., -0.25)
     with pytest.raises(TypeError):
         vls.SurfaceCharge(-0.25)
     with pytest.raises(TypeError):
@@ -304,10 +306,10 @@ def test_hdf5_layout(grid, tmp_path, async_):
     sim.get_f = tracked_f
     sim.get_rho = lambda: pytest.fail("unrequested field")
     sim.get_diagnostic = lambda name: {"custom": phi + 3}[name]
-    fields = ["phi", "eta", "ni", "fi", "fe", "custom"]
+    fields = ["phi", "eta", "ni", "fi", "fe", "custom", "derived"]
     folder = tmp_path / "results"
     with HDF5Writer(folder, fields, attrs=Config(), prefix="test", digits=4,
-                    async_write=async_) as writer:
+                    derived={"derived": lambda sim: sim.get_phi() * 2}, async_write=async_) as writer:
         sim.add_diagnostic(writer, period=2, initial=True)
         sim.initialize()
 
@@ -316,7 +318,7 @@ def test_hdf5_layout(grid, tmp_path, async_):
         assert dict(output.attrs) == vars(Config())
         group = output["VTKHDF/CellData"]
         assert set(group) == set(fields)
-        expected = [phi, phi + 1, sim.get_n(0), f, f + 2, phi + 3]
+        expected = [phi, phi + 1, sim.get_n(0), f, f + 2, phi + 3, phi * 2]
         for name, data in zip(fields, expected):
             assert group[name].dtype == np.float64
             np.testing.assert_array_equal(group[name][:], data.ravel())
@@ -369,3 +371,29 @@ def test_async_error_on_exit(grid, tmp_path, monkeypatch):
         with HDF5Writer(tmp_path, ["eta"]) as writer:
             monkeypatch.setattr(writer, "_write", fail)
             writer(sim)
+
+
+def test_derived_field_schedule(grid, tmp_path):
+    """Refresh Python diagnostics for initial, periodic and off-period final output."""
+    from vlasolver.io import HDF5Writer
+
+    h5py = pytest.importorskip("h5py")
+    sim = vls.Simulation(grid, [ion])
+    sim.dt = 0.125
+    sim.set_eta(np.ones(grid.shape[:2]))
+    calls = []
+
+    def sample(sim):
+        calls.append(sim.step_index)
+        return np.full(grid.shape[:2], 1. + sim.time)
+
+    with HDF5Writer(tmp_path, ["sample"], derived={"sample": sample}, prefix="diag", digits=1) as writer:
+        sim.add_diagnostic(writer, period=2, initial=True, final=True)
+        sim.initialize()
+        sim.run(3, finalize_output=True)
+
+    assert calls == [0, 2, 3]
+    for step in calls:
+        with h5py.File(tmp_path / f"diag_{step}.h5") as output:
+            values = output["VTKHDF/CellData/sample"][:]
+            np.testing.assert_array_equal(values, np.full(np.prod(grid.shape[:2]), 1. + step * sim.dt))

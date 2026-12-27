@@ -18,6 +18,8 @@ void PotentialBC::apply(State& s) {
                 map(i, j) = spec.x_low;
             else if (i >= nx - g)
                 map(i, j) = spec.x_high;
+            else if (j < g && spec.object_on_y_low && spec.object_dirichlet && eta(i, j) < 0.)
+                map(i, j) = PoissonBCPair(Dirichlet, spec.object_value);
             else if (j < g)
                 map(i, j) = spec.y_low;
             else if (j >= ny - g)

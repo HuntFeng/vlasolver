@@ -17,6 +17,12 @@ class ZeroInflow : public Hook {
     int species_;
 };
 
+/** Reflect at both y faces on a symmetric vy grid. Leave x corners to the x hooks. */
+class ReflectingY : public Hook {
+  public:
+    void apply(State& s) override;
+};
+
 /** Wrap both ghost layers on the selected spatial axis, including velocity ghosts and corners. */
 class Periodic : public Hook {
   public:
@@ -63,17 +69,19 @@ class PrescribedInflow : public Hook {
  * Apply after PrescribedInflow for electrons in normalized units (Te = 1, q = -1).
  * Multiply the zero-potential profile by exp(phi) in each ghost cell and by ni/ne
  * from the adjacent interior row or column. Before the first density calculation
- * only the potential factor applies.
+ * only the potential factor applies. For y_high, wall_cutoff additionally limits
+ * vy using the potential drop to the first interior row in the same column.
  */
 class ElectronInflowScale : public Hook {
   public:
-    ElectronInflowScale(Side side, int electron, int ion);
+    ElectronInflowScale(Side side, int electron, int ion, bool wall_cutoff = false);
 
     void apply(State& s) override;
 
   private:
     Side side_;
     int electron_, ion_;
+    bool wall_cutoff_;
 };
 
 } // namespace bc

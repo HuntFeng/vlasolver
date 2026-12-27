@@ -6,7 +6,7 @@ import math
 
 
 @dataclass(frozen=True)
-class Config:
+class SheathConfig:
     nx: int = 10
     ny: int = 125
     nvx: int = 30
@@ -19,15 +19,14 @@ class Config:
     mi: float = 2 * 1836.0
     Te: float = 1.0
     Ti: float = 0.1
-    y_wall: float = 2.5
     shape_factor: float = 2.5
     eps_plasma: float = 1.0
-    eps_wall: float = 4.0
+    eps_wall: float = 1.0
 
     dt: float = 0.05
-    total_steps: int = 30000
-    diag_steps: int = 300
-    out_dir: str = "data/sheath_kinetic"
+    total_steps: int = 3000
+    diag_steps: int = 30
+    out_dir: str = "data/sheath"
 
     @property
     def v_th_e(self):
@@ -48,6 +47,15 @@ class Config:
     @property
     def digits(self):
         return len(str(self.total_steps))
+
+
+@dataclass(frozen=True)
+class Config(SheathConfig):
+    y_wall: float = 2.5
+    eps_wall: float = 4.0
+    total_steps: int = 30000
+    diag_steps: int = 300
+    out_dir: str = "data/sheath_kinetic"
 
 
 def parse_config():

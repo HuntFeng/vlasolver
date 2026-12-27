@@ -14,22 +14,21 @@ A two-species Vlasov-Poisson simulation of a plasma sheath adjacent to a rough w
 - **Grid**: $50 \times 100$ spatial, $50 \times 50$ velocity
 - **1st-order immersed interface Poisson solver**
 
-## Build
-
-```bash
-cmake -B build && cmake --build build --target sheath_rough_wall
-```
-
 ## Run
 
+From the repository root, run the Python driver with HDF5 support.
+
 ```bash
-build/sheath_rough_wall examples/sheath_rough_wall/input.ini
+uv run --extra io python examples/sheath_rough_wall/main.py
 ```
+
+Append `--ci` for the small regression case. The full run writes to
+`data/sheath_rough_wall/` and the regression case writes to `data/ci/sheath_rough_wall/`.
 
 ## Analysis
 
 ```bash
-python examples/sheath_rough_wall/plottings.py
+uv run --extra io python examples/sheath_rough_wall/plottings.py
 ```
 
 ## Results

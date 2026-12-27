@@ -11,24 +11,21 @@ A Vlasov-Poisson simulation of a plasma flowing past a grounded, charged cylinde
 - **Boundary conditions**: Ions injected from the left (shifted Maxwellian with $v_x = 5$), reflective top/bottom, zero-inflow right
 - **No initial particles** — the plasma builds up from the injection
 
-## Build
-
-```bash
-cmake -B build && cmake --build build --target cylinder
-```
-
 ## Run
 
+From the repository root, run the Python driver with HDF5 support.
+
 ```bash
-build/cylinder examples/cylinder/input.ini
+uv run --extra io python examples/cylinder/main.py
 ```
 
-Parameters are configured in `input.ini`.
+Append `--ci` for the small regression case. The full run writes to
+`data/cylinder/` and the regression case writes to `data/ci/cylinder/`.
 
 ## Analysis
 
 ```bash
-python examples/cylinder/plottings.py
+uv run --extra io python examples/cylinder/plottings.py
 ```
 
 ## Results

@@ -51,6 +51,22 @@ void ZeroInflow::apply(State& s) {
         });
 }
 
+void ReflectingY::apply(State& s) {
+    auto f = s.f;
+    auto [nx, ny, nvx, nvy] = s.grid.ncells;
+    const int g = s.grid.ngc, count = s.nspecies;
+    if (ny < 3 * g)
+        throw std::invalid_argument("Reflection requires at least ngc interior rows");
+    Kokkos::parallel_for(
+        "ReflectingY", Kokkos::MDRangePolicy({g, 0, g, g}, {nx - g, g, nvx - g, nvy - g}),
+        KOKKOS_LAMBDA(int i, int j, int iv, int jv) {
+            for (int sp = 0; sp < count; ++sp) {
+                f(i, j, iv, jv, sp) = f(i, 2 * g - 1 - j, iv, nvy - 1 - jv, sp);
+                f(i, ny - 1 - j, iv, jv, sp) = f(i, ny - 2 * g + j, iv, nvy - 1 - jv, sp);
+            }
+        });
+}
+
 Periodic::Periodic(int axis) : axis_(axis) {
     if (axis != 0 && axis != 1)
         throw std::invalid_argument("Periodic axis must be 0 (x) or 1 (y)");
@@ -123,7 +139,11 @@ void PrescribedInflow::apply(State& s) {
         });
 }
 
-ElectronInflowScale::ElectronInflowScale(Side side, int electron, int ion) : side_(side), electron_(electron), ion_(ion) {}
+ElectronInflowScale::ElectronInflowScale(Side side, int electron, int ion, bool wall_cutoff)
+    : side_(side), electron_(electron), ion_(ion), wall_cutoff_(wall_cutoff) {
+    if (wall_cutoff && side != Side::YHigh)
+        throw std::invalid_argument("Wall cutoff requires y_high");
+}
 
 void ElectronInflowScale::apply(State& s) {
     const int e = electron_, ion = ion_;
@@ -135,6 +155,8 @@ void ElectronInflowScale::apply(State& s) {
     const bool low = side_ == Side::XLow || side_ == Side::YLow;
     const int edge = low ? g : s.grid.ncells[x ? 0 : 1] - g - 1;
     auto f = s.f;
+    const bool cutoff = wall_cutoff_;
+    const auto electron = s.species_h(e);
     auto n = s.n;
     auto phi = s.phi;
     Kokkos::parallel_for(
@@ -142,6 +164,14 @@ void ElectronInflowScale::apply(State& s) {
             {slab.i0 + slab.nx, slab.j0 + slab.ny, s.grid.ncells[2] - g, s.grid.ncells[3] - g}),
         KOKKOS_LAMBDA(int i, int j, int iv, int jv) {
             const int ii = x ? edge : i, jj = x ? j : edge;
+            // A negative potential drop excludes all velocities.
+            if (cutoff) {
+                const double drop = phi(i, j) - phi(i, g);
+                if (drop < 0. || electron.vy(jv, g) > Kokkos::sqrt(2 * drop / electron.m)) {
+                    f(i, j, iv, jv, e) = 0.;
+                    return;
+                }
+            }
             const double ne = n(ii, jj, e);
             const double ratio = ne > 0.0 ? n(ii, jj, ion) / ne : 1.0;
             f(i, j, iv, jv, e) *= Kokkos::exp(phi(i, j)) * ratio;

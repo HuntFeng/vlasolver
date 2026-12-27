@@ -38,7 +38,7 @@ class Hook {
     virtual std::string name() const;
 };
 
-/** Hook that calls a host function. Used to plug existing callables (e.g. legacy World methods). */
+/** Hook that calls a host function. */
 class FunctionHook : public Hook {
   public:
     explicit FunctionHook(std::function<void(State&)> fn, std::string name = "function_hook");

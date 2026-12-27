@@ -16,7 +16,7 @@ Decisions made after the first draft:
   size in `Grid::set_grid` is dropped.
 - **Python schedules diagnostics and owns file I/O.** Register ordinary callables with
   `sim.add_diagnostic()`. The C++ core computes derived fields and exposes NumPy copies.
-  An optional `HDF5Writer` uses h5py. HighFive stays confined to legacy examples.
+  An optional `HDF5Writer` uses h5py.
 - **Build natively** on workstations, in CI and on HPC. Use native Ubuntu CI and
   local GPU regression tests to validate the migration (Section 6).
 - **AMR and multi-GPU are deferred.** The only requirement for now is that the design does not
@@ -546,9 +546,8 @@ Note on `Vlasolver`: it becomes a numerics engine with public `space_update`,
 The time loop leaves `Vlasolver::solve()` and moves to Python. `Simulation::step()` is the
 single place the splitting sequence lives.
 
-Until Phase 4, the unported C++ examples still use the CRTP `World` (which derives from
-`State`). A small legacy adapter runs them through `Simulation`: it registers the `World`
-methods as hooks and keeps the old output schedule and file names.
+Phase 4 retired the CRTP `World` adapter. The six Python examples now register
+their boundary hooks and schedule output directly.
 
 ### 3.9 Compiled library: why no per-example compile is needed
 
@@ -815,7 +814,7 @@ logic and reads the fields prepared by the scheduler.
 
 1. Load h5py when constructing the writer. If missing, suggest installing `vlasolver[io]`.
    Create the output directory and name files `{prefix}_{step_index:0{digits}d}.h5`,
-   including the same zero padding at step zero as in `include/legacy.hpp`.
+   including the same zero padding at step zero as in the original C++ examples.
 2. Resolve requested names through the getters, including `n<species>`, `f<species>`,
    `phi`, `Ex`, `Ey`, `eta` and named diagnostics. Transfer only requested fields. For
    distributions, copy one species at a time and release the buffer before requesting another.
@@ -922,8 +921,9 @@ the installed CMake package config (Section 7) is a prerequisite.
 Each phase ends in a working, testable state.
 
 ### Phase 0: Safety net (complete)
-The nine toy cases in `tests/test_regression.py` compare HDF5 checksums against JSON
-references in `tests/reference/`. Keep the existing OpenMP and CUDA baselines during migration.
+The original nine toy cases supplied the checksum baselines. Six remain in
+`tests/test_regression.py`. The advection and two Poisson cases now check the same
+statistics in memory alongside convergence in `tests/cpp/`.
 
 ### Phase 1: Core refactor in C++ (no Python yet)
 1. Introduce `State`; move solver scratch into `Vlasolver`. Then make the species count and

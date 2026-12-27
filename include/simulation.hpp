@@ -23,7 +23,7 @@ class Simulation {
     /** Owns a new zero-filled State. */
     Simulation(const Grid& grid, int nspecies, ElectronModel electron_model);
 
-    /** Uses an existing State (e.g. a legacy World), which must outlive the Simulation. */
+    /** Uses an existing State, which must outlive the Simulation. */
     explicit Simulation(State& state);
 
     Simulation(const Simulation&)            = delete;

@@ -12,11 +12,13 @@ class HDF5Writer:
     Use `with HDF5Writer(...) as writer:` around initialization
     and all run segments to overlap file I/O with native advances. The next
     callback, flush(), or context exit waits for pending I/O and reports errors.
-    Only the calling thread accesses the simulation.
+    Only the calling thread accesses the simulation. Pass derived={name: callback}
+    to compute a requested field from callback(sim) on that thread. Each callback
+    returns a spatial NumPy array including ghost cells.
     """
 
     def __init__(self, path, fields, *, attrs=None, prefix="output", digits=5,
-                 async_write=True):
+                 async_write=True, derived=None):
         try:
             import h5py
         except ImportError as exc:
@@ -26,6 +28,7 @@ class HDF5Writer:
         self._path = Path(path)
         self._path.mkdir(parents=True, exist_ok=True)
         self._fields = tuple(dict.fromkeys(fields))
+        self._derived = dict(derived or {})
         self._attrs = asdict(attrs) if is_dataclass(attrs) else dict(attrs or {})
         self._prefix = prefix
         self._digits = digits
@@ -70,6 +73,11 @@ class HDF5Writer:
                 arrays[name] = sim.get_n(densities[name])
             elif name in ("phi", "Ex", "Ey", "eta", "rho", "eps_p", "eps_m"):
                 arrays[name] = getattr(sim, "get_" + name)()
+            elif name in self._derived:
+                field = self._derived[name](sim)
+                if field.shape != tuple(sim.grid.shape[:2]):
+                    raise ValueError(f"{name} must include spatial ghost cells")
+                arrays[name] = field.copy()
             else:
                 arrays[name] = sim.get_diagnostic(name)
 

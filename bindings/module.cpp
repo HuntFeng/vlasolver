@@ -1,6 +1,7 @@
 #include "bc/particle.hpp"
 #include "bc/potential.hpp"
 #include "physics/surface_charge.hpp"
+#include "physics/cylinder.hpp"
 #include "poisson_1st_order.hpp"
 #include "poisson_2nd_order.hpp"
 #include "simulation.hpp"
@@ -121,6 +122,7 @@ void bind_hooks(nb::module_& m) {
     nb::class_<bc::ZeroInflow, Hook>(m, "ZeroInflow")
         .def(nb::new_([](std::string edge, int sp) { return new bc::ZeroInflow(side(edge), sp); }),
              "side"_a, "species"_a = -1);
+    nb::class_<bc::ReflectingY, Hook>(m, "ReflectingY").def(nb::init<>());
     nb::class_<bc::Periodic, Hook>(m, "Periodic").def(nb::init<int>(), "axis"_a);
     nb::class_<bc::AbsorbingWall, Hook>(m, "AbsorbingWall")
         .def(nb::init<int>(), nb::kw_only(), "species"_a = -1);
@@ -135,19 +137,35 @@ void bind_hooks(nb::module_& m) {
         }), "side"_a, "species"_a, "f"_a)
         .def("set_scale", &bc::PrescribedInflow::set_scale);
     nb::class_<bc::ElectronInflowScale, Hook>(m, "ElectronInflowScale")
-        .def(nb::new_([](std::string edge, int e, int i) {
-            return new bc::ElectronInflowScale(side(edge), e, i);
-        }), "side"_a, "electron"_a, "ion"_a);
+        .def(nb::new_([](std::string edge, int e, int i, bool cutoff) {
+            return new bc::ElectronInflowScale(side(edge), e, i, cutoff);
+        }), "side"_a, "electron"_a, "ion"_a, "wall_cutoff"_a = false);
     nb::enum_<PoissonBCType>(m, "Boundary")
         .value("dirichlet", Dirichlet).value("neumann", Neumann)
         .value("periodic", Periodic).value("symmetric", Symmetric);
     nb::class_<PoissonBCPair>(m, "BoundaryValue").def(nb::init<PoissonBCType, double>());
     nb::class_<bc::PotentialBC, Hook>(m, "PotentialBC")
         .def(nb::new_([](PoissonBCPair xl, PoissonBCPair xh, PoissonBCPair yl, PoissonBCPair yh,
-                         bool fixed, double value) {
-            return new bc::PotentialBC({xl, xh, yl, yh, fixed, value});
+                         bool fixed, double value, bool bottom) {
+            return new bc::PotentialBC({xl, xh, yl, yh, fixed, value, bottom});
         }))
         .def("set_object_value", &bc::PotentialBC::set_object_value);
+    nb::class_<QuarterDomain, Hook>(m, "QuarterDomain")
+        .def(nb::new_([](int sp, Input right, Input top) {
+            require_runtime();
+            auto profile = [](Input a) {
+                if (a.ndim() != 4)
+                    throw nb::value_error("Expected a 4D inflow profile");
+                QuarterDomain::Profile p("inflow", a.shape(0), a.shape(1), a.shape(2), a.shape(3));
+                copy_in(p, a);
+                return p;
+            };
+            return managed<QuarterDomain>(sp, profile(right), profile(top));
+        }), "species"_a, "right"_a, "top"_a);
+    nb::class_<CylinderCharge, Hook>(m, "CylinderCharge")
+        .def(nb::new_([](double radius, double sigma, int bins) {
+            return managed<CylinderCharge>(radius, sigma, bins);
+        }), nb::kw_only(), "radius"_a, "sigma0"_a, "bins"_a = 8);
     nb::class_<SurfaceCharge, Hook>(m, "SurfaceCharge")
         .def(nb::init<double>(), nb::kw_only(), "sigma0"_a)
         .def_prop_ro("value", &SurfaceCharge::sigma);
@@ -262,6 +280,8 @@ NB_MODULE(_core, m) {
                 s.add_hook(deposit_at_solve ? Stage::JumpConditions : Stage::StepEnd, hook);
             } else if (deposit_at_solve)
                 throw nb::value_error("deposit_at_solve requires SurfaceCharge");
+            else if (dynamic_cast<CylinderCharge*>(hook.get()))
+                s.add_hook(Stage::JumpConditions, hook);
             else if (dynamic_cast<bc::PotentialBC*>(hook.get()))
                 s.add_hook(Stage::PotentialBC, hook);
             else

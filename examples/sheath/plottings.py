@@ -114,7 +114,7 @@ print(f"simulation wall potential {wall_potential}")
 # equation
 #     d^2 phi / dy^2 = n_e - n_i = exp(phi) - 1/sqrt(1 - 2*phi),
 # with phi = phi_w at the wall and phi = 0 in the bulk.
-Ly_debye = 20.0  # domain length in Debye lengths (input.ini: Ly = 20)
+Ly_debye = 20.0  # domain length in Debye lengths
 y_wall = 0.0  # wall surface where the sheath begins (normalized to Ly)
 phi_w = -np.log(np.sqrt(mi / (2 * np.pi * me)))  # wall potential in Te/e
 L_sheath = (1 - y_wall) * Ly_debye  # wall-to-bulk distance in Debye lengths

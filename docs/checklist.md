@@ -9,7 +9,7 @@ AMR and multi-GPU are deferred, as long as the design does not block them.
 
 The target is a native uv/pip install with registered Python diagnostics and optional HDF5 I/O. Completed entries below
 record the original container and C++ writer setup. Phase 2 retired the image workflow and recipes after
-native validation. Phase 4 removes the legacy writer once every driver has a replacement.
+native validation. Phase 4 retired the C++ writer after verifying the replacement drivers.
 
 ## Phase 0: Safety net and CI
 
@@ -292,16 +292,22 @@ native validation. Phase 4 removes the legacy writer once every driver has a rep
 
 ## Phase 4: Port the remaining examples
 
-- [ ] `cylinder`
-- [ ] `star`
-- [ ] `sheath`
-- [ ] `sheath_rough_wall`
-- [ ] `sheath_oml` (CSV read with numpy; registered Python diagnostics)
-- [ ] Move `advection` and `poisson` to `tests/cpp/`. Check error norms and convergence
+- [x] `cylinder`
+- [x] `star`
+- [x] `sheath`
+- [x] `sheath_rough_wall`
+- [x] `sheath_oml` (CSV read with NumPy and registered Python diagnostics)
+- [x] Move `advection` and `poisson` to `tests/cpp/`. Check error norms and convergence
       in memory, replacing direct writer calls. Verify coverage before retiring HDF5 checks
-- [ ] Run Python example regressions and C++ convergence tests together in native CI
-- [ ] Remove legacy example mains, INI files, adapter, C++ writer and legacy build option
-- [ ] Remove HighFive, native HDF5 and INIReader dependencies from CMake and CI
+- [x] Run Python example regressions and C++ convergence tests together in native CI
+- [x] Remove legacy example mains, INI files, adapter, C++ writer and legacy build option
+- [x] Remove HighFive, native HDF5 and INIReader dependencies from CMake and CI
+
+OpenMP verification covered the six unchanged Python checksum references at
+`rtol=1e-8`. CTest retains the former whole-field checksums for advection at
+steps 0 and 32 and Poisson at both resolutions, including ghosts. It also checks
+maximum errors near the wall and in free space for advection (16, 32, 64)
+and in the potential and gradient for Poisson (16, 32).
 
 ## Phase 5: Distribution (first pass)
 

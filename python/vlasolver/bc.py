@@ -6,6 +6,8 @@ from ._core import (
     ElectronInflowScale,
     Periodic,
     PrescribedInflow,
+    QuarterDomain,
+    ReflectingY,
     ZeroInflow,
 )
 
@@ -20,12 +22,13 @@ def _boundary(spec):
 
 
 def Potential(*, x=None, y=None, x_low=None, x_high=None, y_low=None, y_high=None,
-              object_value=None):
+              object_value=None, object_on_y_low=False):
     """Set both faces of an axis or individual faces, defaulting to zero Neumann.
 
     Each specification is a kind or (kind, value) pair. Supported kinds are
     periodic, symmetric, dirichlet and neumann. Supply object_value to fix
-    the immersed object's potential.
+    the immersed object's potential. Set object_on_y_low to extend that
+    potential through the bottom ghost rows inside the object.
     """
     def faces(axis, low, high):
         if axis is not None:
@@ -39,4 +42,5 @@ def Potential(*, x=None, y=None, x_low=None, x_high=None, y_low=None, y_high=Non
         *faces(y, y_low, y_high),
         object_value is not None,
         0.0 if object_value is None else object_value,
+        object_on_y_low,
     )

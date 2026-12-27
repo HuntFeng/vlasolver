@@ -2,6 +2,7 @@
 
 from . import bc
 from ._core import (
+    CylinderCharge,
     Grid,
     Poisson1stOrder,
     Poisson2ndOrder,

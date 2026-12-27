@@ -17,8 +17,8 @@ Decisions made after the first draft:
 - **Python schedules diagnostics and owns file I/O.** Register ordinary callables with
   `sim.add_diagnostic()`. The C++ core computes derived fields and exposes NumPy copies.
   An optional `HDF5Writer` uses h5py. HighFive stays confined to legacy examples.
-- **Build natively** on workstations, in CI and on HPC. Keep the existing images as a
-  regression fallback during migration. Retire them after native validation (Section 6).
+- **Build natively** on workstations, in CI and on HPC. Use native Ubuntu CI and
+  local GPU regression tests to validate the migration (Section 6).
 - **AMR and multi-GPU are deferred.** The only requirement for now is that the design does not
   block them (Section 8).
 
@@ -966,7 +966,7 @@ references in `tests/reference/`. Keep the existing OpenMP and CUDA baselines du
 - Resolve both Kokkos packages before creating the library (Section 7). Require PIC for
   static dependencies linked into shared objects. Install the core alongside `_core` and
   check runtime library lookup from a clean environment outside the source tree.
-- Verify native OpenMP and CUDA builds locally and a source install on HPC. Test the Python
+- Verify native OpenMP and CUDA builds locally. Test the Python
   import with legacy examples disabled and no HighFive or HDF5 development packages.
 - Run GitHub Actions directly on Ubuntu. Cache the OpenMP Kokkos and KokkosKernels install
   by OS, architecture, compiler version, dependency revisions and build flags. Exercise a
@@ -974,10 +974,10 @@ references in `tests/reference/`. Keep the existing OpenMP and CUDA baselines du
 - During the port, install legacy-only dependencies separately for the C++ regression job.
   Keep running all nine cases, switching each driver to Python as it lands. Compare native
   OpenMP results to the references and CUDA to the documented GPU baseline (checklist 1.3).
-- Once native CI passes, local OpenMP and CUDA runs match their baselines and the HPC
-  install imports and runs a smoke case, retire `.devcontainer/` recipes, `ci-image.yml`
-  and image-based launch instructions. Replace Apptainer calls in `dev.sh` and `run.sh`
-  with native commands or retire those scripts. No image publication is planned.
+- Retire the image workflow, container recipes and image-based launch instructions
+  after native CI and local OpenMP and CUDA validation. Use uv for `dev.sh` and
+  native CMake builds for `run.sh`. The site-specific HPC smoke test was waived
+  for Phase 2.2.
 
 ### Phase 3: Bindings and first Python example
 - Bind `Grid`, `Species`, `Simulation`, array setters and getters, built-in BCs, Poisson

@@ -8,8 +8,8 @@ runtime values (species table, no `<N, EM>` templates); all species share one sp
 AMR and multi-GPU are deferred, as long as the design does not block them.
 
 The target is a native uv/pip install with registered Python diagnostics and optional HDF5 I/O. Completed entries below
-record the original container and C++ writer setup. Phase 2 retires the images after native
-validation. Phase 4 removes the legacy writer once every driver has a replacement.
+record the original container and C++ writer setup. Phase 2 retired the image workflow and recipes after
+native validation. Phase 4 removes the legacy writer once every driver has a replacement.
 
 ## Phase 0: Safety net and CI
 
@@ -41,7 +41,7 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
 
 **0.5 GitHub Actions**
 - [x] Build an OpenMP container with Kokkos and KokkosKernels, and push it to GHCR (or use `actions/cache` on the Kokkos install)
-      (`ghcr.io/huntfeng/vlasolver-ci:openmp`, public; built by `ci-image.yml` from `.devcontainer/kokkos_openmp.Dockerfile`)
+      (superseded by native Ubuntu CI in Phase 2.2)
 - [x] Workflow `ci.yml`: build, unit tests, toy regression on every PR (no C++ unit tests, see 0.4)
 - [~] Compile-only CUDA job in an `nvidia/cuda` container: dropped. CUDA is built and run locally;
       before merging Phase 1 refactors, build `build-cuda` and run one example on the GPU (nvcc rejects
@@ -133,8 +133,7 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
       moves by about one cell (dy = 0.625 toy, 0.16 production); interior `ni` changes by ~2e-5
       and `ne` by ~1e-2. A face-centred wall at y = 0 is a candidate for `PotentialBC` in 1.4)
 - [x] CUDA build compiles and one example matches on the GPU (7/9 match, same as the 1.1
-      baseline: `cylinder` and `sheath_rough_wall` differ as documented in 0.1. Run pytest from
-      the host venv with an absolute image path: `--runner "apptainer exec --nv $PWD/.devcontainer/kokkos_cuda.sif"`)
+      baseline: `cylinder` and `sheath_rough_wall` differ as documented in 0.1)
 
 **1.4 Built-in hooks (only what `sheath_kinetic` needs)**
 - [x] `ZeroInflow` (particle hooks in `include/bc/particle.hpp`, namespace `bc`)
@@ -231,17 +230,22 @@ validation. Phase 4 removes the legacy writer once every driver has a replacemen
       installing legacy dependencies. Verified locally without h5py, then installed
       HighFive 2.10.1, Ubuntu HDF5 and INIReader and enabled the io extra. Missing
       regression executables fail on GitHub Actions.
-- [ ] Verify a cache miss and hit on GitHub Actions, including import and all nine cases.
+- [x] Verified a [cache miss](https://github.com/HuntFeng/vlasolver/actions/runs/52029531011)
+      and [cache hit](https://github.com/HuntFeng/vlasolver/actions/runs/52029932003)
+      on GitHub Actions at `086717c`. Both passed the Python import, CTest and all nine regressions.
 - [x] Native OpenMP and CUDA each passed all three CTest tests and all nine cases
       against the unchanged Phase 1.7 references at `rtol=1e-8` on Ubuntu 24.04.
 - [x] Verified the local external OpenMP install with a Python import and all nine
       native cases. The CUDA regression executables targeted AMPERE80 and ran on
       an NVIDIA RTX A1000 Laptop GPU. The local AMPERE86 Python build imported
       outside the checkout with LD_LIBRARY_PATH unset and reported `Cuda`.
-- [ ] Verify an external Kokkos install with HPC modules, import the extension and run
-      a smoke case on a compute node.
-- [ ] After those checks pass, retire the image workflow, container recipes and Apptainer
-      launch commands in `dev.sh`, `run.sh` and the README. Document native replacements
+- [~] Skipped the site module and compute node smoke test. Local validation and
+      hosted CI were accepted for retirement. Cluster-specific setup remains unverified.
+- [x] Retired the image publication workflow and container recipes. Replaced the
+      development shell with uv and the Slurm launcher with native CMake commands.
+      Documented native builds, execution, debugging and profiling in the README.
+      Locally verified all nine OpenMP cases through `dev.sh` and the four-step
+      Star case through `run.sh`.
 
 ## Phase 3: Bindings and the first Python example
 

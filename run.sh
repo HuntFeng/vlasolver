@@ -6,9 +6,13 @@
 #SBATCH --account=CHEN_CUI
 #SBATCH --output=output_%j.log
 
-module load apptainer
-stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif cmake --build build -j
-stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/star ./examples/star/input.ini
-# stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/sheath ./examples/sheath/input.ini
-# stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/sheath_rough_wall ./examples/sheath_rough_wall/input.ini
-# stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/cylinder ./examples/cylinder/input.ini
+set -euo pipefail
+
+# Submit from the repository root after configuring the native build.
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
+build_dir=${VLASOLVER_BUILD_DIR:-build-native-cuda}
+example=${1:-star}
+input=${2:-examples/$example/input.ini}
+
+cmake --build "$build_dir" --target "$example" --parallel "${SLURM_CPUS_PER_TASK:-4}"
+exec stdbuf -oL -eL "$build_dir/$example" "$input"

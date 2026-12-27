@@ -22,7 +22,7 @@ def pytest_addoption(parser):
         "--runner",
         default=os.environ.get("VLASOLVER_RUNNER", ""),
         help="command prefix used to launch executables, e.g. "
-        "'apptainer exec .devcontainer/kokkos_cuda.sif' (env: VLASOLVER_RUNNER)",
+        "'srun --ntasks=1' (env: VLASOLVER_RUNNER)",
     )
     parser.addoption(
         "--rtol",

@@ -261,14 +261,14 @@ native validation. Phase 4 removes the legacy writer once every driver has a rep
 - [x] Expose read-only `step_index` and `time`. Release the GIL in C++ `step()` and `advance()`
 
 **3.2 Registered Python diagnostics (plan Section 4.2)**
-- [ ] Add `sim.add_diagnostic(callback, *, period, initial=False, final=False)`. Accept
+- [x] Add `sim.add_diagnostic(callback, *, period, initial=False, final=False)`. Accept
       functions and callable objects, reject invalid periods and preserve registration order
-- [ ] Dispatch initial callbacks after initialization. Implement `run(nsteps, finalize_output=False)`
+- [x] Dispatch initial callbacks after initialization. Implement `run(nsteps, finalize_output=False)`
       using C++ `advance()` between due steps. Route Python `step()` and `advance()` through it
-- [ ] Compute derived fields once per due step, then invoke callbacks with the GIL held
-- [ ] Test periods 4 and 6 across split runs, shared step 12, aligned and off-period final
+- [x] Compute derived fields once per due step, then invoke callbacks with the GIL held
+- [x] Test periods 4 and 6 across split runs, shared step 12, aligned and off-period final
       output, zero steps and one native advance with no callbacks
-- [ ] Run a custom NumPy diagnostic without h5py or a Python `Hook` subclass
+- [x] Run a custom NumPy diagnostic without h5py or a Python `Hook` subclass
 
 **3.3 Optional HDF5 output (plan Section 4.3)**
 - [ ] Implement callable `vlasolver.io.HDF5Writer`. Load h5py on construction and explain

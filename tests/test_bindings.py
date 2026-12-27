@@ -142,3 +142,112 @@ except RuntimeError:
 else:
     raise AssertionError("Kokkos was restarted")
 """], check=True)
+
+
+def test_diagnostic_registration(grid):
+    sim = vls.Simulation(grid, [ion])
+    for period in (0, -1, True, 1.5, "4", None):
+        with pytest.raises(ValueError, match="positive integer"):
+            sim.add_diagnostic(print, period=period)
+    with pytest.raises(TypeError, match="callable"):
+        sim.add_diagnostic(None, period=1)
+    with pytest.raises(ValueError):
+        sim.run(-1)
+
+
+class NativeCalls:
+    """Record batches and diagnostic computations on a real native simulation."""
+
+    def __init__(self, native):
+        self.native = native
+        self.batches = []
+        self.computed = []
+
+    def __getattr__(self, name):
+        return getattr(self.native, name)
+
+    def advance(self, nsteps):
+        self.batches.append(nsteps)
+        self.native.advance(nsteps)
+
+    def compute_diagnostics(self):
+        self.native.compute_diagnostics()
+        self.computed.append(self.step_index)
+
+
+def test_diagnostic_schedule(grid):
+    sim = vls.Simulation(grid, [ion])
+    sim.dt = 1e-4
+    sim.set_eta(np.ones(grid.shape[:2]))
+    calls = sim._sim = NativeCalls(sim._sim)
+    events = []
+
+    class Recorder:
+        def __call__(self, state):
+            assert state is sim
+            assert calls.computed[-1] == state.step_index
+            events.append(("six", state.step_index))
+
+    def record_four(state):
+        assert calls.computed[-1] == state.step_index
+        events.append(("four", state.step_index))
+
+    sim.add_diagnostic(Recorder(), period=6, initial=True, final=True)
+    sim.add_diagnostic(record_four, period=4)
+    sim.initialize()
+    assert events == [("six", 0)]
+    sim.run(3)
+    sim.step()
+    sim.advance(3)
+    sim.run(5, finalize_output=True)
+    assert events == [
+        ("six", 0), ("four", 4), ("six", 6), ("four", 8),
+        ("six", 12), ("four", 12),
+    ]
+    assert calls.batches == [3, 1, 2, 1, 1, 4]
+    assert calls.computed == [0, 4, 6, 8, 12]
+    sim.run(1, finalize_output=True)
+    sim.run(0, finalize_output=True)
+    assert events[6:] == [("six", 13)]
+    assert calls.computed[5:] == [13]
+    assert calls.batches[6:] == [1]
+
+
+def test_run_without_diagnostics(grid):
+    sim = vls.Simulation(grid, [ion])
+    sim.set_eta(np.ones(grid.shape[:2]))
+    calls = sim._sim = NativeCalls(sim._sim)
+    sim.initialize()
+    sim.run(13, finalize_output=True)
+    assert sim.step_index == 13
+    assert calls.batches == [13]
+    assert calls.computed == []
+
+
+def test_numpy_diagnostic_without_h5py():
+    subprocess.run([sys.executable, "-c", """
+import sys
+sys.modules["h5py"] = None
+import numpy as np
+import vlasolver as vls
+
+with vls.session():
+    grid = vls.Grid((8, 9, 4, 6), 3, (0, 0), (1, 1))
+    ion = vls.Species("i", 1, 1, 1, (-2, -3), (4, 6))
+    sim = vls.Simulation(grid, [ion])
+    sim.dt = 0.001
+    sim.set_eta(np.ones(grid.shape[:2]))
+    sim.set_f(0, np.full(grid.shape, 1 / 24))
+    sim.add(vls.bc.Periodic(axis=0))
+    sim.add(vls.bc.Periodic(axis=1))
+    samples = []
+
+    def mean_density(state):
+        g = state.grid.ngc
+        samples.append((state.time, state.get_n(0)[g:-g, g:-g].mean()))
+
+    sim.add_diagnostic(mean_density, period=2, initial=True, final=True)
+    sim.initialize()
+    sim.run(3, finalize_output=True)
+    np.testing.assert_allclose(samples, [(0, 1), (0.002, 1), (0.003, 1)])
+"""], check=True)

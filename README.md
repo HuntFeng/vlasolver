@@ -212,18 +212,31 @@ with vls.session():
     sim.set_f(0, np.full(grid.shape, 1 / 24))
     sim.add(vls.bc.Periodic(axis=0))
     sim.add(vls.bc.Periodic(axis=1))
+
+    def report_density(state):
+        g = state.grid.ngc
+        density = state.get_n(0)[g:-g, g:-g]
+        print(state.step_index, state.time, density.mean())
+
+    sim.add_diagnostic(report_density, period=2, initial=True, final=True)
     sim.initialize()
-    sim.advance(5)
-    sim.compute_diagnostics()
-    density = sim.get_n(0)
-    print(sim.step_index, sim.time, density.mean())
+    sim.run(5, finalize_output=True)
 ```
 
 `grid.n` counts interior cells. `grid.shape` includes `ngc` ghost cells on each
 side of every axis in `(x, y, vx, vy)` order. Spatial fields use the first two
 axes. Species indices start at zero. Getters return independent C-contiguous
-NumPy copies. Both `step()` and `advance(nsteps)` release the GIL. Wait for
-the call to finish before accessing the same simulation or its hooks.
+NumPy copies. The example reports the interior mean at steps 0, 2, 4 and 5.
+
+Register functions or callable objects with a positive integer period. Periods
+count completed steps across calls to `run(nsteps)`, `step()` and `advance(nsteps)`.
+Register before initialization for `initial=True`. On the last run segment,
+use `finalize_output=True` to include callbacks marked `final=True` even between
+periods. Each registration runs at most once per step. A zero-step run emits nothing.
+
+Native advancement releases the GIL between callbacks. At each output step,
+the solver computes diagnostics once, then calls Python callbacks in registration
+order with the GIL held. Avoid concurrent access to the simulation or its hooks.
 
 To solve for the field, add a potential boundary hook such as
 `sim.add(vls.bc.Potential(x="periodic", y=("dirichlet", 0.0)))` and call

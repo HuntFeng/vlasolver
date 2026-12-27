@@ -7,14 +7,26 @@ double SurfaceCharge::sigma() const { return *sigma_; }
 
 std::shared_ptr<Hook> SurfaceCharge::jump_conditions() const {
     return make_hook([sigma = sigma_](State& s) {
-        Kokkos::deep_copy(s.jump_a, 0.0);
-        Kokkos::deep_copy(s.jump_b, -*sigma);
+        auto object_id = s.object_id;
+        auto jump_a = s.jump_a;
+        auto jump_b = s.jump_b;
+        const double value = -*sigma;
+        Kokkos::parallel_for(
+            "SurfaceCharge::jump_conditions",
+            Kokkos::MDRangePolicy({0, 0}, {object_id.extent_int(0), object_id.extent_int(1)}),
+            KOKKOS_LAMBDA(int i, int j) {
+                if (object_id(i, j) == target_object) {
+                    jump_a(i, j) = 0.0;
+                    jump_b(i, j) = value;
+                }
+            });
     }, "SurfaceCharge::jump_conditions");
 }
 
 void SurfaceCharge::apply(State& s) {
     auto f = s.f;
     auto eta = s.eta;
+    auto object_id = s.object_id;
     auto species = s.species;
     const int nspecies = s.nspecies;
     const int g = s.grid.ngc;
@@ -27,7 +39,7 @@ void SurfaceCharge::apply(State& s) {
         "SurfaceCharge", Kokkos::MDRangePolicy({g, g, g, g}, {nx - g, ny - g, nvx - g, nvy - g}),
         KOKKOS_LAMBDA(int i, int j, int iv, int jv, double& sum) {
             // Only the first plasma row above the interface contributes.
-            if (!(eta(i, j) > 0.0 && eta(i, j - 1) <= 0.0))
+            if (object_id(i, j) != target_object || !(eta(i, j) > 0.0 && eta(i, j - 1) <= 0.0))
                 return;
             for (int sp = 0; sp < nspecies; ++sp) {
                 const auto& p = species(sp);

@@ -1008,15 +1008,15 @@ and `object_id = argmin_k phi_k` for per-object BCs, potentials, materials and s
 is planned for **after** the frontend is finished. These five choices keep that later work
 additive, so no user script breaks:
 
-- [ ] **Reserve `object_id` in `State`.** Allocate `Kokkos::View<int**> object_id` (nx, ny), all
+- [x] **Reserve `object_id` in `State`.** Allocate `Kokkos::View<int**> object_id` (nx, ny), all
       zeros, meaning a single object 0. Built-in hooks may read it from day one.
-- [ ] **Per-object hooks take keyword-only optional arguments.** For example,
-      `bc.AbsorbingWall(*, species=None)` can later grow `object=None` without breaking callers.
+- [x] **Per-object hooks take keyword-only optional arguments.** For example,
+      `bc.AbsorbingWall(*, species=-1)` can later grow `object=None` without breaking callers.
       Avoid positional arguments on these constructors.
 - [ ] **The potential spec's object entry can grow into a mapping.** Today:
       `bc.Potential(..., object=("dirichlet", phi_w))`. Later it also accepts
       `objects={0: ..., 1: ...}`, and the single-object form keeps working.
-- [ ] **`SurfaceCharge` is one object's charge.** Its default target is object 0, and `.value`
+- [x] **`SurfaceCharge` is one object's charge.** Its default target is object 0, and `.value`
       returns that object's sigma, so `SurfaceCharge(object=1)` fits later.
 - [ ] **HDF5 output stays additive.** Write `eta` now; later add `object_id` and the per-object
       `phi_k` without renaming existing datasets.

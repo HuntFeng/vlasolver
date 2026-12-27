@@ -122,7 +122,8 @@ void bind_hooks(nb::module_& m) {
         .def(nb::new_([](std::string edge, int sp) { return new bc::ZeroInflow(side(edge), sp); }),
              "side"_a, "species"_a = -1);
     nb::class_<bc::Periodic, Hook>(m, "Periodic").def(nb::init<int>(), "axis"_a);
-    nb::class_<bc::AbsorbingWall, Hook>(m, "AbsorbingWall").def(nb::init<int>(), "species"_a = -1);
+    nb::class_<bc::AbsorbingWall, Hook>(m, "AbsorbingWall")
+        .def(nb::init<int>(), nb::kw_only(), "species"_a = -1);
     nb::class_<bc::PrescribedInflow, Hook>(m, "PrescribedInflow")
         .def(nb::new_([](std::string edge, int sp, Input a) {
             require_runtime();
@@ -148,7 +149,7 @@ void bind_hooks(nb::module_& m) {
         }))
         .def("set_object_value", &bc::PotentialBC::set_object_value);
     nb::class_<SurfaceCharge, Hook>(m, "SurfaceCharge")
-        .def(nb::init<double>(), "sigma0"_a)
+        .def(nb::init<double>(), nb::kw_only(), "sigma0"_a)
         .def_prop_ro("value", &SurfaceCharge::sigma);
     nb::class_<Solver>(m, "PoissonSolver");
     m.def("Poisson1stOrder", [](double tol, int max_iter, float omega) {

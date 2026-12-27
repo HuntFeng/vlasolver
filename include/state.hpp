@@ -47,6 +47,7 @@ struct State {
     Kokkos::View<double***> E;      // Ex(x,y), Ey(x,y)
     Kokkos::View<double***> normal; // n1(x,y), n2(x,y) unit normal vector, derived from eta
     Kokkos::View<double**> eta;     // level set: > 0 plasma, < 0 immersed object, 0 on the surface
+    Kokkos::View<int**> object_id;  // nearest immersed object, currently 0 everywhere
     Kokkos::View<double**> eps_p;   // permittivity in the eta > 0 region
     Kokkos::View<double**> eps_m;   // permittivity in the eta < 0 region
     Kokkos::View<double**> jump_a;  // jump condition [phi]_Gamma

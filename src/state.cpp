@@ -25,6 +25,7 @@ State::State(const Grid& grid, int nspecies, ElectronModel electron_model)
     E                       = Kokkos::View<double***>("E", nx, ny, 2);
     normal                  = Kokkos::View<double***>("norm_vec", nx, ny, 2);
     eta                     = Kokkos::View<double**>("eta", nx, ny);
+    object_id               = Kokkos::View<int**>("object_id", nx, ny);
     eps_p                   = Kokkos::View<double**>("eps_p", nx, ny);
     eps_m                   = Kokkos::View<double**>("eps_m", nx, ny);
     jump_a                  = Kokkos::View<double**>("jump_a", nx, ny);

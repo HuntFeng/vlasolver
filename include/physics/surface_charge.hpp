@@ -17,5 +17,6 @@ class SurfaceCharge : public Hook {
     void apply(State& s) override;
 
   private:
+    static constexpr int target_object = 0;
     std::shared_ptr<double> sigma_;
 };

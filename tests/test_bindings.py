@@ -56,6 +56,16 @@ def test_layout_and_species(grid):
     np.testing.assert_allclose(sim.get_rho(), density - 12.)
 
 
+def test_immersed_hooks_keyword_only():
+    bc.AbsorbingWall(species=0)
+    with pytest.raises(TypeError):
+        bc.AbsorbingWall(0)
+    with pytest.raises(TypeError):
+        vls.SurfaceCharge(-0.25)
+    with pytest.raises(TypeError):
+        vls.SurfaceCharge(sigma0=-0.25, object=1)
+
+
 def test_hooks_and_steps(grid):
     sim = vls.Simulation(grid, [ion, electron])
     sim.dt = 1e-4
@@ -297,7 +307,7 @@ def test_hdf5_layout(grid, tmp_path, async_):
     fields = ["phi", "eta", "ni", "fi", "fe", "custom"]
     folder = tmp_path / "results"
     with HDF5Writer(folder, fields, attrs=Config(), prefix="test", digits=4,
-                    async_=async_) as writer:
+                    async_write=async_) as writer:
         sim.add_diagnostic(writer, period=2, initial=True)
         sim.initialize()
 

@@ -280,9 +280,9 @@ native validation. Phase 4 removes the legacy writer once every driver has a rep
       stepping, snapshot isolation and write failures on context exit
 
 **3.4 Reserve room for multiple objects (no implementation yet)**
-- [ ] `object_id` view in `State`, all zeros
-- [ ] Keyword-only arguments on the per-object hooks
-- [ ] `SurfaceCharge` targets object 0 by default
+- [x] `object_id` view in `State`, all zeros
+- [x] Keyword-only arguments on the per-object hooks
+- [x] `SurfaceCharge` targets object 0 by default
 
 **3.5 First Python example**
 - [ ] `examples/sheath_kinetic/config.py` (dataclass)

@@ -171,6 +171,11 @@ void test_compute_diagnostics() {
 void test_surface_charge() {
     Simulation sim(Grid({4, 8, 4, 4}, 3, {0, 0}, {10, 8}), 2, ElectronModel::Kinetic);
     auto& s = sim.state();
+    auto ids = host(s.object_id);
+    check(ids.extent(0) == s.eta.extent(0) && ids.extent(1) == s.eta.extent(1), "object map shape");
+    for (int i = 0; i < ids.extent_int(0); ++i)
+        for (int j = 0; j < ids.extent_int(1); ++j)
+            check(ids(i, j) == 0, "object map defaults to zero including ghosts");
     s.dt = 0.125;
     s.set_species(0, "e", 1, -1, 1, {-3, -2}, {6, 4});
     s.set_species(1, "i", 1, 1, 1, {-2, -4}, {4, 8});
@@ -199,6 +204,18 @@ void test_surface_charge() {
     publish->apply(s);
     publish->apply(s);
     check(charge->sigma() == 2 && host(s.jump_b)(3, 5) == -2, "publication does not accumulate charge");
+
+    // Exclude the interface row from both current collection and jump publication.
+    for (int i = 0; i < ids.extent_int(0); ++i)
+        ids(i, 5) = 1;
+    Kokkos::deep_copy(s.object_id, ids);
+    Kokkos::deep_copy(s.jump_a, 1.0);
+    Kokkos::deep_copy(s.jump_b, 7.0);
+    charge->apply(s);
+    publish->apply(s);
+    check(charge->sigma() == 2, "ignore current from other objects");
+    check(host(s.jump_a)(3, 5) == 1 && host(s.jump_b)(3, 5) == 7, "preserve other objects' jumps");
+    check(host(s.jump_a)(0, 0) == 0 && host(s.jump_b)(0, 0) == -2, "publish to object zero ghosts");
 }
 } // namespace
 

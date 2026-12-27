@@ -12,15 +12,19 @@ centered at $(\tfrac{\sqrt{5}}{50}, \tfrac{\sqrt{3}}{50})$. The dielectric permi
 
 ## Run
 
-After [building the native tests](../../README.md#building), run
+From the repository root, after [installation](../../README.md#install-from-source), run
 
 ```bash
-OMP_NUM_THREADS=4 ctest --test-dir build-native -R '^poisson$' -V
+OMP_NUM_THREADS=4 uv run python examples/poisson/main.py
+uv run --with-requirements examples/poisson/requirements.txt python examples/poisson/convergence.py
 ```
 
-[The C++ test](../../tests/cpp/test_poisson.cpp) checks errors at resolutions
-16 and 32 in memory. The plots below and the Python plotting scripts in this
-directory refer to archived HDF5 runs.
+The solver writes or replaces `poisson_{n}_0.h5` in this directory for grids
+of size 16, 32, 64, 128 and 256. The plotting script reads all five files.
+Use `--ci` for just the 16 and 32 grids in `data/ci/poisson/`, or
+`--out-dir PATH` to override the solver's output directory.
+
+The [native test](../../tests/cpp/test_poisson.cpp) checks the two coarsest grids in memory.
 
 ## Results
 

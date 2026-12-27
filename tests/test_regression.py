@@ -16,7 +16,7 @@ REFERENCE_DIR = ROOT / "tests" / "reference"
 
 
 @pytest.mark.parametrize("case", [
-    "cylinder", "star", "sheath", "sheath_kinetic", "sheath_rough_wall", "sheath_oml",
+    "cylinder", "poisson", "star", "sheath", "sheath_kinetic", "sheath_rough_wall", "sheath_oml",
 ])
 def test_regression(case, tmp_path, runner, rtol, update_references):
     script = ROOT / "examples" / case / "main.py"

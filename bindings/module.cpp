@@ -169,7 +169,47 @@ void bind_hooks(nb::module_& m) {
     nb::class_<SurfaceCharge, Hook>(m, "SurfaceCharge")
         .def(nb::init<double>(), nb::kw_only(), "sigma0"_a)
         .def_prop_ro("value", &SurfaceCharge::sigma);
-    nb::class_<Solver>(m, "PoissonSolver");
+    nb::class_<Solver>(m, "PoissonSolver")
+        .def("solve_dirichlet", [](const Solver& config, const Grid& grid, Input eta, double plus,
+                                   double minus, Input rho, Input boundary, Input jump, Input flux) {
+            require_runtime();
+            const int g = grid.ngc;
+            if (g < 3)
+                throw nb::value_error("Interface solve requires ngc >= 3");
+            State s(grid, 1, ElectronModel::Boltzmann);
+            copy_in(s.eta, eta);
+            s.update_normals();
+            Kokkos::deep_copy(s.eps_p, plus);
+            Kokkos::deep_copy(s.eps_m, minus);
+            copy_in(s.rho, rho);
+            copy_in(s.jump_a, jump);
+
+            const int nx = grid.ncells[0], ny = grid.ncells[1];
+            Kokkos::View<double**> values("Dirichlet values", nx, ny);
+            Kokkos::View<double***> delta("Flux jump", nx, ny, 2);
+            copy_in(values, boundary);
+            copy_in(delta, flux);
+            auto map = s.poisson_bc_map;
+            auto normal = s.normal;
+            auto b = s.jump_b;
+            Kokkos::parallel_for("Interface data", Kokkos::MDRangePolicy({0, 0}, {nx, ny}),
+                KOKKOS_LAMBDA(int i, int j) {
+                    if (i < g || j < g || i >= nx - g || j >= ny - g)
+                        map(i, j) = PoissonBCPair(Dirichlet, values(i, j));
+                    else
+                        b(i, j) = delta(i, j, 0) * normal(i, j, 0) + delta(i, j, 1) * normal(i, j, 1);
+                });
+
+            auto solver = config.make();
+            solver->setup(s);
+            solver->solve(s);
+            solver->compute_electric_field(s);
+            return nb::make_tuple(copy_out(s.phi), copy_out(s.E));
+        }, "grid"_a, nb::kw_only(), "eta"_a, "eps_plus"_a, "eps_minus"_a, "rho"_a,
+           "boundary"_a, "jump"_a, "flux_jump"_a,
+           "Return (phi, E) for prescribed charge and Dirichlet ghost values. "
+           "Supply plus-minus jumps in phi and eps * grad(phi) on the full spatial grid, "
+           "with vector components on the last axis.");
     m.def("Poisson1stOrder", [](double tol, int max_iter, float omega) {
         return Solver{[=] { return std::make_shared<PoissonSolver1stOrder>(tol, max_iter, omega); }};
     }, "tol"_a = 1e-6, "max_iter"_a = 100000, "omega"_a = 1.9f);

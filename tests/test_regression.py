@@ -55,8 +55,8 @@ def test_bound_density():
     import vlasolver as vls
 
     diagnostic = runpy.run_path(str(ROOT / "examples/sheath_oml/main.py"))["bound_density"]
-    grid = vls.Grid((2, 2, 3, 3), 2, (0, 0), (1, 1))
-    ion = SimpleNamespace(m=2., q=1., v_size=(6., 3.), v_origin=(-3., -1.5))
+    grid = vls.Grid((2, 2), 2, (0, 0), (1, 1))
+    ion = vls.Species("i", 2., 1., 1., vls.VelocityGrid((3, 3), origin=(-3., -1.5), size=(6., 3.)))
     phi = np.full((6, 6), -1.)
     phi[2, 3] = -2.
     phi[3, 2] = 0.

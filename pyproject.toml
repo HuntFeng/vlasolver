@@ -24,7 +24,7 @@ wheel.packages = ["python/vlasolver"]
 sdist.inclusion-mode = "explicit"
 sdist.include = [
     "/pyproject.toml", "/README.md", "/CMakeLists.txt", "/cmake/*.cmake", "/cmake/*.py",
-    "/bindings/*.cpp", "/include/**/*.hpp", "/src/**/*.cpp", "/python/**/*.py",
+    "/bindings/*.cpp", "/bindings/*.hpp", "/include/**/*.hpp", "/src/**/*.cpp", "/python/**/*.py",
 ]
 cmake.build-type = "Release"
 cmake.define.VLASOLVER_PYTHON = "ON"

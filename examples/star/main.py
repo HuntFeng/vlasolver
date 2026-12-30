@@ -6,15 +6,15 @@ from config import star, parse_config
 
 
 def run(cfg):
-    grid = vls.Grid(n=cfg.n, ngc=cfg.ngc, origin=(0., 0.), size=(cfg.Lx, cfg.Ly))
-    ion = vls.Species("i", 1., 1., 1., (-5., -7.), (20., 14.))
+    grid = vls.Grid(n=cfg.n[:2], ngc=cfg.ngc, origin=(0., 0.), size=(cfg.Lx, cfg.Ly))
+    ion = vls.Species("i", 1., 1., 1., vls.VelocityGrid(n=cfg.n[2:], origin=(-5., -7.), size=(20., 14.)))
     sim = vls.Simulation(grid, [ion], electrons="boltzmann")
     g = grid.ngc
     surface = star(*grid.centers())
     sim.set_surface(surface)
     sim.set_permittivity(plus=np.ones_like(surface), minus=np.full_like(surface, 1000.))
     vx, vy = grid.velocity_centers(ion)
-    left = np.zeros((g, *grid.shape[1:]))
+    left = np.zeros((g, *sim.distribution_shape[1:]))
     left[:, :, g:-g, g:-g] = np.where(vx > 0, 0.2 * np.exp(-(vx - 5)**2) * np.exp(-vy**2), 0.)
     sim.add(bc.PrescribedInflow("x_low", 0, left))
     sim.add(bc.ZeroInflow("x_high"))
@@ -23,6 +23,7 @@ def run(cfg):
     sim.set_poisson_solver(vls.Poisson2ndOrder())
     sim.dt = cfg.dt
     sim.add_diagnostic(vls.Diagnostic(
+        format="h5",
         fields=["ni", "phi", "Ex", "Ey"],
         period=cfg.diag_steps, path=cfg.out_dir, attrs=cfg,
     ))

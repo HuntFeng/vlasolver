@@ -1,3 +1,4 @@
+#include "common.hpp"
 #include "bc/particle.hpp"
 #include "bc/potential.hpp"
 #include "physics/surface_charge.hpp"
@@ -27,7 +28,17 @@ struct Runtime {
     ~Runtime() { Kokkos::finalize(); }
 };
 std::shared_ptr<Runtime> runtime;
+} // namespace
 
+namespace bindings {
+void require_runtime() {
+    if (!runtime)
+        throw std::runtime_error("Call initialize() or enter a session() first");
+}
+std::shared_ptr<void> runtime_lease() { return runtime; }
+} // namespace bindings
+
+namespace {
 void require_runtime() {
     if (!runtime)
         throw std::runtime_error("Call initialize() or enter a session() first");

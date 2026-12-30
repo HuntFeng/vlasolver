@@ -8,6 +8,7 @@ from operator import index
 import numpy as np
 
 from . import _core, bc
+from .grid import VelocityGrid
 from .diagnostic import Diagnostic, _validate_period
 
 
@@ -30,29 +31,31 @@ def session():
 
 @dataclass(frozen=True)
 class Species:
-    """Kinetic species with a velocity grid specified by lower edges and extents."""
+    """Kinetic species with its own velocity domain."""
 
     name: str
     m: float
     q: float
     T: float
-    v_origin: tuple[float, float]
-    v_size: tuple[float, float]
+    velocity: VelocityGrid
     boundary_conditions: dict | None = None
 
     def __post_init__(self):
+        if not isinstance(self.velocity, VelocityGrid):
+            raise TypeError("velocity must be a vlasolver.VelocityGrid")
         object.__setattr__(self, "boundary_conditions", bc._faces(self.boundary_conditions, bc._PARTICLE))
 
 
 class Simulation:
     """One shared grid and one distribution per kinetic species.
 
-    Arrays include all ghost layers. Use grid.shape[:2] for spatial fields
-    and grid.shape for each (x, y, vx, vy) distribution. Getters return
+    Arrays include all ghost layers. Use grid.shape for spatial fields
+    and sim.distribution_shape for each (x, y, vx, vy) distribution. Getters return
     independent C-order NumPy arrays. Species indices start at zero.
     """
 
-    def __init__(self, grid, species, electrons="kinetic", *, objects=()):
+    def __init__(self, grid, species, electrons="kinetic", *, objects=(),
+                 dt=None, poisson_order=None, tolerance=1e-10, solve_field=None, dielectric=None):
         models = {
             "kinetic": _core.ElectronModel.Kinetic,
             "boltzmann": _core.ElectronModel.Boltzmann,
@@ -61,6 +64,7 @@ class Simulation:
             raise ValueError("electrons must be 'kinetic' or 'boltzmann'")
         self.grid = grid
         self.species = tuple(species)
+        self.electrons = electrons.lower()
         self.objects = tuple(objects)
         if len(set(self.objects)) != len(self.objects):
             raise ValueError("Duplicate immersed object")
@@ -68,12 +72,32 @@ class Simulation:
         self._potential = None
         self._initialized = False
         self._diagnostics = []
-        self._sim = _core.Simulation(grid, len(self.species), models[electrons.lower()])
-        self._sim.set_surface(np.ones(grid.shape[:2]))
+        phase = grid._phase_grid(self.species)
+        self.distribution_shape = phase.shape
+        self._sim = _core.Simulation(phase, len(self.species), models[electrons.lower()])
+        self._sim.set_surface(np.ones(grid.shape))
         if self.objects:
             self.add(bc.AbsorbingWall())
         for i, s in enumerate(self.species):
-            self._sim.set_species(i, s.name, s.m, s.q, s.T, s.v_origin, s.v_size)
+            self._sim.set_species(i, s.name, s.m, s.q, s.T, s.velocity.origin, s.velocity.size)
+
+        if dt is not None:
+            self.dt = dt
+        if dielectric is not None:
+            self.set_permittivity(np.ones(grid.shape), np.full(grid.shape, float(dielectric)))
+        if solve_field or poisson_order is not None:
+            if solve_field is False or poisson_order not in (None, 1, 2):
+                raise ValueError("Expected poisson_order 1 or 2 with a field solve")
+            solver = _core.Poisson1stOrder if poisson_order == 1 else _core.Poisson2ndOrder
+            self.set_poisson_solver(solver(tol=tolerance))
+
+    def set_f(self, species, f):
+        if callable(f):
+            x, y = self.grid.centers()
+            vx, vy = self.grid.velocity_centers(self.species[species], ghosts=True)
+            values = f(x[..., None, None], y[..., None, None], vx, vy)
+            f = np.ascontiguousarray(np.broadcast_to(values, self.distribution_shape), dtype=float)
+        self._sim.set_f(species, f)
 
     def add_diagnostic(self, callback, *, period=None, initial=False, final=False):
         """Call callback(self) at absolute multiples of period.

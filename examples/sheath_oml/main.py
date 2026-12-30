@@ -19,18 +19,18 @@ def distribution(p, x, y, vx, vy, phi, wall, radius):
 
 def initialize_particles(sim, x, y, phi, eta, wall, radius):
     g = sim.grid.ngc
-    nx, _, nvx, nvy = sim.grid.n
+    nx, _ = sim.grid.n
     x, y = np.broadcast_arrays(x, y)
     for sp, p in enumerate(sim.species):
         vx, vy = sim.grid.velocity_centers(p)
-        dvx, dvy = p.v_size[0] / nvx, p.v_size[1] / nvy
+        dvx, dvy = p.velocity.widths
 
         def sample(region, u, v):
             coords = [a[region][..., None, None] for a in (x, y, phi)]
             return distribution(p, coords[0], coords[1], u, v, coords[2], wall, radius)
 
         # Average 4x4 velocity samples per cell, one spatial row at a time.
-        f = np.zeros(sim.grid.shape)
+        f = np.zeros(sim.distribution_shape)
         offsets = (np.arange(4) + 0.5) / 4 - 0.5
         for i in range(g, g + nx):
             region = (i, slice(g, -g))
@@ -48,7 +48,7 @@ def bound_density(sim):
     p = sim.species[1]
     vx, vy = sim.grid.velocity_centers(p)
     kinetic = 0.5 * p.m * (vx**2 + vy**2)
-    dv = p.v_size[0] / vx.size * p.v_size[1] / vy.size
+    dv = np.prod(p.velocity.widths)
     phi = sim.get_phi()
     f = sim.get_f(1)[g:-g, g:-g, g:-g, g:-g]
     bound = kinetic + p.q * phi[g:-g, g:-g, None, None] < 0
@@ -67,14 +67,14 @@ def run(cfg):
     def potential_at(x, y):
         return np.interp(np.sqrt(x*x + y*y), r, potential, right=0.)
 
-    grid = vls.Grid(n=cfg.n, ngc=cfg.ngc, origin=(0., 0.), size=(cfg.Lx, cfg.Ly), boundary_conditions={
+    grid = vls.Grid(n=cfg.n[:2], ngc=cfg.ngc, origin=(0., 0.), size=(cfg.Lx, cfg.Ly), boundary_conditions={
         "x_low": "symmetric", "y_low": "symmetric",
         "x_high": bc.Dirichlet(potential_at), "y_high": bc.Dirichlet(potential_at),
     })
     species = []
     for name, m, q, temp in [("e", 1., -1., 1.), ("i", cfg.mass_ratio, 1., cfg.temperature_ratio)]:
         vmax = 6 * np.sqrt(temp / m)
-        p = vls.Species(name, m, q, temp, (-vmax, -vmax), (2*vmax, 2*vmax))
+        p = vls.Species(name, m, q, temp, vls.VelocityGrid(n=cfg.n[2:], origin=(-vmax, -vmax), size=(2*vmax, 2*vmax)))
         def inflow(x, y, vx, vy, particle=p):
             return distribution(particle, x, y, vx, vy, potential_at(x, y), potential[0], cfg.radius)
         species.append(replace(p, boundary_conditions={
@@ -91,6 +91,7 @@ def run(cfg):
     sim.set_poisson_solver(vls.Poisson2ndOrder())
     sim.dt = cfg.dt
     sim.add_diagnostic(vls.Diagnostic(
+        format="h5",
         fields=["ni", "ne", "phi"], derived={"ni_bound": bound_density},
         period=cfg.diag_steps, path=cfg.out_dir, attrs=cfg,
     ))

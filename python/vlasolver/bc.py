@@ -178,7 +178,7 @@ def _particles(sim, index, species):
         kinds.append(type(cond).__name__.lower())
         if isinstance(cond, Reflecting):
             axis = k // 2
-            if not np.isclose(species.v_origin[axis], -species.v_size[axis]/2, atol=0.):
+            if not np.isclose(species.velocity.origin[axis], -species.velocity.size[axis]/2, atol=0.):
                 raise ValueError("Reflection requires symmetric normal velocities")
         if not isinstance(cond, Injecting):
             profiles.append(None)
@@ -189,11 +189,11 @@ def _particles(sim, index, species):
         elif not isinstance(data, np.ndarray):
             raise ValueError("Injection requires an array or callable")
         data = np.asarray(data)
-        if data.shape[:2] == grid.shape[:2] and data.ndim == 4:
+        if data.shape[:2] == grid.shape and data.ndim == 4:
             data = data[slab]
-        if data.shape[-2:] == grid.shape[2:]:
+        if data.shape[-2:] == sim.distribution_shape[2:]:
             data = data[..., g:-g, g:-g]
-        shape = (*x[slab].shape, *grid.n[2:])
+        shape = (*x[slab].shape, *species.velocity.n)
         profiles.append(np.ascontiguousarray(np.broadcast_to(data, shape), dtype=float))
     sim._set_faces(index, kinds, profiles)
 

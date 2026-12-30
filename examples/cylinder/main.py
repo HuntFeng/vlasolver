@@ -6,21 +6,22 @@ from config import cylinder, parse_config
 
 
 def run(cfg):
-    grid = vls.Grid(n=cfg.n, ngc=cfg.ngc, origin=(0., 0.), size=(cfg.Lx, cfg.Ly),
+    grid = vls.Grid(n=cfg.n[:2], ngc=cfg.ngc, origin=(0., 0.), size=(cfg.Lx, cfg.Ly),
                     boundary_conditions={"x_low": "dirichlet", "x_high": "neumann", "y": "neumann"})
 
     def reservoir(x, y, vx, vy):
         return np.exp(-(vx - 5)**2) * np.exp(-vy**2)
 
-    ion = vls.Species("i", 1., 1., 1., (-5., -7.), (20., 14.), boundary_conditions={
+    ion = vls.Species("i", 1., 1., 1., vls.VelocityGrid(n=cfg.n[2:], origin=(-5., -7.), size=(20., 14.)), boundary_conditions={
         "x_low": bc.Injecting(reservoir), "x_high": "absorbing", "y": "reflecting",
     })
     wall = vls.ImmersedObject(cylinder, bc.Dirichlet(-20 / 0.3), bc.Absorbing())
     sim = vls.Simulation(grid, [ion], electrons="boltzmann", objects=[wall])
-    sim.set_permittivity(plus=np.ones(grid.shape[:2]), minus=np.full(grid.shape[:2], 1000.))
+    sim.set_permittivity(plus=np.ones(grid.shape), minus=np.full(grid.shape, 1000.))
     sim.set_poisson_solver(vls.Poisson1stOrder())
     sim.dt = cfg.dt
     sim.add_diagnostic(vls.Diagnostic(
+        format="h5",
         fields=["ni", "phi", "Ex"],
         period=cfg.diag_steps, path=cfg.out_dir, attrs=cfg,
     ))

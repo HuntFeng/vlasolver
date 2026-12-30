@@ -26,7 +26,7 @@ def initialize_particles(sim, cfg, phi, plasma):
     sim.add(bc.ZeroInflow("y_low"))
     for index, distribution in enumerate((electron_ic, ion_ic)):
         vx, vy = sim.grid.velocity_centers(sim.species[index])
-        f = np.zeros(sim.grid.shape)
+        f = np.zeros(sim.distribution_shape)
         # The top reservoir is filled by the first boundary pass.
         potential = phi[..., :-g, None, None]
         options = {"wall": phi[:, g, None, None, None]} if index == 0 else {}
@@ -46,7 +46,7 @@ def initialize_particles(sim, cfg, phi, plasma):
 
 
 def run(cfg: Config):
-    grid = vls.Grid(n=(cfg.nx, cfg.ny, cfg.nvx, cfg.nvy), ngc=cfg.ngc,
+    grid = vls.Grid(n=(cfg.nx, cfg.ny), ngc=cfg.ngc,
                     origin=(0.0, 0.0), size=(cfg.Lx, cfg.Ly),
                     boundary_conditions={"x": "periodic", "y_high": "dirichlet"})
     g = cfg.ngc
@@ -58,12 +58,16 @@ def run(cfg: Config):
     eta = (x - xc)**2 + y**2 - (cfg.spike_radius * cfg.Lx)**2
     wall = cfg.wall
     surface = vls.ImmersedObject(eta, bc.Dirichlet(wall), bc.Absorbing())
+    def velocity(bounds):
+        origin, size = bounds
+        return vls.VelocityGrid(n=(cfg.nvx, cfg.nvy), origin=origin, size=size)
+
     sim = vls.Simulation(grid, electrons="kinetic", objects=[surface], species=[
-        vls.Species("e", cfg.me, -1.0, cfg.Te, *cfg.electron_grid),
-        vls.Species("i", cfg.mi, 1.0, cfg.Ti, *cfg.ion_grid),
+        vls.Species("e", cfg.me, -1.0, cfg.Te, velocity(cfg.electron_grid)),
+        vls.Species("i", cfg.mi, 1.0, cfg.Ti, velocity(cfg.ion_grid)),
     ])
-    sim.set_permittivity(plus=np.full(grid.shape[:2], cfg.eps_plasma),
-                         minus=np.full(grid.shape[:2], cfg.eps_wall))
+    sim.set_permittivity(plus=np.full(grid.shape, cfg.eps_plasma),
+                         minus=np.full(grid.shape, cfg.eps_wall))
     sim.dt = cfg.dt
     phi = np.zeros_like(eta)
     phi[g:-g, g:-g] = np.where(eta[g:-g, g:-g] > 0, wall * np.exp(-y[:, g:-g] / cfg.shape_factor), 0.)
@@ -71,6 +75,7 @@ def run(cfg: Config):
     initialize_particles(sim, cfg, phi, eta >= 0)
     sim.set_poisson_solver(vls.Poisson1stOrder(max_iter=5000, omega=1.5))
     sim.add_diagnostic(vls.Diagnostic(
+        format="h5",
         fields=["ni", "ne", "phi"], period=cfg.diag_steps, path=cfg.out_dir, attrs=cfg,
     ))
     sim.initialize()

@@ -67,13 +67,14 @@ import numpy as np
 import vlasolver as vls
 
 with vls.session():
-    grid = vls.Grid(n=(8, 9, 4, 6), ngc=3, origin=(0, 0), size=(1, 1))
-    ion = vls.Species("i", m=1, q=1, T=1, v_origin=(-2, -3), v_size=(4, 6),
+    grid = vls.Grid(n=(8, 9), ngc=3, origin=(0, 0), size=(1, 1))
+    velocity = vls.VelocityGrid(n=(4, 6), lower=(-2, -3), upper=(2, 3))
+    ion = vls.Species("i", m=1, q=1, T=1, velocity=velocity,
                       boundary_conditions={"x": "periodic", "y": "periodic"})
     sim = vls.Simulation(grid, [ion])
     sim.dt = 0.001
-    sim.set_surface(np.ones(grid.shape[:2]))
-    sim.set_f(0, np.full(grid.shape, 1 / 24))
+    sim.set_surface(np.ones(grid.shape))
+    sim.set_f(0, np.full(sim.distribution_shape, 1 / 24))
 
     def report_density(state):
         g = state.grid.ngc
@@ -86,10 +87,19 @@ with vls.session():
 ```
 
 - Use one `vls.session()` per process. It can hold several simulations.
-- Set interior cell counts in `grid.n` in `(x, y, vx, vy)` order.
-  `grid.shape` includes ghost cells on both sides of each axis.
-- Species indices start at zero. Use `grid.velocity_centers(ion)` for interior
-  velocity coordinates, or pass `ghosts=True` for the full velocity grid.
+- `grid.n` gives interior spatial counts in `(x, y)` order. `grid.shape`
+  includes ghosts. Distributions use `sim.distribution_shape` in
+  `(x, y, vx, vy)` order, including ghosts on all four axes.
+- Both grids accept `lower` and `upper` or `origin` and `size`. Specify exact
+  counts with `n` or target spacings with `widths`. For example,
+  `vls.Grid(lower=(0, 0), upper=(1, 1), widths=(0.3, 0.2))` gives
+  `n=(3, 5)` and `widths=(1/3, 1/5)`. Counts round to the nearest positive
+  integer, with ties rounded up. The domain stays fixed.
+- Each species has its own velocity bounds, and species must share
+  `velocity.n`. Use `ion.velocity.widths`, `ion.velocity.edges`
+  and `ion.velocity.centers()` for the resolved bin widths, edge arrays and
+  broadcastable centers. Use `grid.velocity_centers(ion, ghosts=True)` to
+  include ghost bins. Species indices start at zero.
 - For a self-consistent field, set `grid` boundary conditions and call
   `sim.set_poisson_solver(vls.Poisson1stOrder())` before initialization.
   [Star](examples/star/main.py) uses the second-order solver.
@@ -104,12 +114,12 @@ one of its faces cannot appear together.
 ```python
 from vlasolver import bc
 
-grid = vls.Grid(number_of_cells=(32, 64, 16, 16), lower_bound=(0., 0.),
-                upper_bound=(1., 2.), boundary_conditions={
+grid = vls.Grid(n=(32, 64), lower=(0., 0.),
+                upper=(1., 2.), boundary_conditions={
                     "x": "periodic", "y_low": "neumann",
                     "y_high": bc.Dirichlet(lambda x, y, t: -2*np.sin(t)),
                 })
-ion = vls.Species("i", 1., 1., 1., (-4., -4.), (8., 8.), boundary_conditions={
+ion = vls.Species("i", 1., 1., 1., vls.VelocityGrid(n=(16, 16), origin=(-4., -4.), size=(8., 8.)), boundary_conditions={
     "x": "periodic", "y_low": "absorbing",
     "y_high": bc.Injecting(lambda x, y, vx, vy: np.exp(-vx**2 - vy**2)),
 })
@@ -125,9 +135,7 @@ sim.initialize()
 sigma = sim.get_surface_charge(wall)
 ```
 
-Run this setup inside `vls.session()`. Two counts in `number_of_cells` give
-one bin per velocity axis. For kinetic calculations supply all four counts.
-The default ghost width is three.
+Run this setup inside `vls.session()`. The default ghost width is three.
 
 * Grid faces default to zero Neumann. `bc.Neumann(gradient)` specifies
   $\partial\phi/\partial x$ or $\partial\phi/\partial y$ in potential per
@@ -161,7 +169,7 @@ The default ghost width is three.
 ### Initialize spatial fields
 
 Before `sim.initialize()`, pass C-contiguous NumPy arrays of dtype `float64`
-and shape `grid.shape[:2]`. Each setter copies its inputs. The new names
+and shape `grid.shape`. Each setter copies its inputs. The new names
 `set_surface`, `set_potential` and `set_permittivity` replace `set_eta`,
 `set_phi` and `set_eps`. Getters retain their mathematical names.
 
@@ -176,7 +184,7 @@ sim.set_permittivity(plus=np.ones_like(surface), minus=np.full_like(surface, 100
 `grid.center(i, j)` uses full array indices. `grid.centers()` returns a column
 and row including ghosts. Use `ghosts=False` for the interior. For fields
 depending only on one coordinate, broadcast explicitly with
-`np.broadcast_to(y + 1., grid.shape[:2]).copy()`. Supply both material
+`np.broadcast_to(y + 1., grid.shape).copy()`. Supply both material
 permittivities across the whole grid so the solver can interpolate each side.
 
 ### Save diagnostics
@@ -187,17 +195,19 @@ Register a `Diagnostic` before initialization. For example, a species named
 ```python
 sim.add_diagnostic(vls.Diagnostic(
     fields=["ni", "phi"], period=100, path="data", prefix="fields",
-    derived={"E": lambda state: np.hypot(state.get_Ex(), state.get_Ey())},
+    derived={"magnitude": lambda state: np.hypot(state.get_Ex(), state.get_Ey())},
 ))
 sim.initialize()
 sim.run(350)
 ```
 
 This writes steps 0, 100, 200, 300 and 350 to files such as
-`data/fields_000100.h5`. Each derived function supplies one spatial dataset
-including ghosts. You can omit `fields` for derived-only output. Pass
-`attrs` as a mapping or dataclass to supplement the standard step, time,
-time step and grid attributes. Use distinct prefixes for separate schedules.
+`data/fields_000100.hdf`. Open `data/fields.hdf.series` in ParaView. Each
+derived function supplies one spatial dataset including ghosts. Output
+contains only active cells, including solids. You can omit `fields` for
+derived-only output. Pass `attrs` as a mapping or dataclass to supplement the
+standard step, time, time step and grid attributes. Use distinct prefixes for
+separate schedules. Use `format="h5"` for the legacy flattened `.h5` layout.
 
 Omit `period` for initial and final output only. `step()` and `advance()`
 trigger periodic output only. Use `run(n, finalize_output=False)` between
@@ -206,6 +216,56 @@ segments to skip intermediate final snapshots. By default a nonempty
 Plain callbacks opt into initial and final calls separately. For standalone
 arrays, see [the Poisson example](examples/poisson/main.py) for direct use of
 `vlasolver.io.HDF5Writer`.
+
+### Read snapshots
+
+```python
+run = vls.open("data", prefix="fields")
+snapshot = run[-1]
+print(snapshot.step, snapshot.time, snapshot.field_time, snapshot.domain)
+print(snapshot.mesh.keys, snapshot["phi"].values)
+```
+
+`vls.open` accepts a directory, a series file or an individual file. Each
+snapshot owns its uniform mesh. Fields load on first access to `.values`.
+Request `"f"` for all distributions or `"fi"` for species i. Read them through
+`snapshot.species["i"].distribution`. Legacy flattened HDF5 files are also
+readable. `snapshot.unavailable` lists missing metadata. Existing checksum
+drivers use `format="h5"` for legacy uniform output.
+
+The default `format="hdf"` stores shared points and one quad per active
+cell under `/VTKHDF`. The solver's E components are padded with a zero z
+component for VTK. Python returns only x and y. `/VLASolver` stores base
+counts, bounds, species grids and optional distributions. Export a VTU
+fallback with `vls.io.write_vtu(snapshot, "frame.vtu", fields=["phi"])`.
+
+### Analysis and plotting
+
+```python
+import matplotlib.pyplot as plt
+
+phi = snapshot["phi"]
+fig, axes = plt.subplots(1, 2)
+artist = phi.plot(ax=axes[0], cmap="coolwarm")
+fig.colorbar(artist, ax=axes[0])
+snapshot.mesh.plot(ax=axes[1])
+uniform = phi.to_uniform(shape=(512, 256))
+```
+
+`mesh.vertices` computes four counterclockwise corners on demand. Its
+leading dimension matches `mesh.keys`, `mesh.centers`, `mesh.widths`,
+`mesh.areas` and `phi.values`. The field plot hides known solid cells by
+default. Use `mask_solid=False` to show them. For E, pass `component="x"` or
+`"y"` to plot a signed component. The default shows magnitude. Surface length
+and recorded charge arrays are accessible in `snapshot.surface`. Matplotlib
+is optional until plotting.
+
+`to_uniform` treats each cell as constant, splits it by exact rectangle
+overlap and divides the accumulated integral by the target pixel area.
+It returns a NumPy array in x, y order, followed by component axes. The
+full-domain integral includes solids by default. With `mask_solid=True`,
+solid contributions are zero and partially covered pixels retain their full
+area denominator.
 
 ## Build options
 

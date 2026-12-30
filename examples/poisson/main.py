@@ -8,7 +8,7 @@ from config import G, ORIGIN, SIZE, parse_config, surface
 
 
 def solve(n):
-    grid = vls.Grid(n=(n, n, 1, 1), ngc=G, origin=ORIGIN, size=SIZE)
+    grid = vls.Grid(n=(n, n), ngc=G, origin=ORIGIN, size=SIZE)
     x, y = grid.centers()
     eta = surface(x, y)
 

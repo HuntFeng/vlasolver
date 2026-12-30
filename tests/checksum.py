@@ -59,14 +59,21 @@ def compare(actual: dict, reference: dict, rtol: float) -> list[str]:
     for fname in sorted(set(reference) & set(actual)):
         ref_f, act_f = reference[fname], actual[fname]
         if set(ref_f) != set(act_f):
-            errors.append(f"{fname}: fields {sorted(act_f)} != reference {sorted(ref_f)}")
+            errors.append(
+                f"{fname}: fields {sorted(act_f)} != reference {sorted(ref_f)}"
+            )
         for field in sorted(set(ref_f) & set(act_f)):
             r, a = ref_f[field], act_f[field]
             if r["size"] != a["size"]:
                 errors.append(f"{fname}:{field}: size {a['size']} != {r['size']}")
                 continue
             peak = max(abs(r["min"]), abs(r["max"]))
-            scales = {"sum": r["abs_sum"], "abs_sum": r["abs_sum"], "min": peak, "max": peak}
+            scales = {
+                "sum": r["abs_sum"],
+                "abs_sum": r["abs_sum"],
+                "min": peak,
+                "max": peak,
+            }
             for stat in STATS:
                 diff = abs(a[stat] - r[stat])
                 tol = rtol * scales[stat]
@@ -79,9 +86,13 @@ def compare(actual: dict, reference: dict, rtol: float) -> list[str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("directory", type=Path)
-    parser.add_argument("-o", "--output", type=Path, help="write JSON here instead of stdout")
+    parser.add_argument(
+        "-o", "--output", type=Path, help="write JSON here instead of stdout"
+    )
     args = parser.parse_args()
     text = json.dumps(checksum_dir(args.directory), indent=2, sort_keys=True) + "\n"
     if args.output:

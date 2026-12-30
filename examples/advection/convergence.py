@@ -1,16 +1,14 @@
 import os
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
-file_path = os.path.dirname(os.path.realpath(__file__))
-Lx, Ly = 1.0, 0.5
-G = 3
+import vlasolver as vls
+from config import CENTER_X, Lx, Ly, RADIUS, archive_dir, resolutions
 
-outputs = list(filter(lambda name: name.startswith("output"), os.listdir(file_path)))
+outputs = list(filter(lambda name: name.startswith("output"), os.listdir(archive_dir)))
 outputs = sorted(outputs, key=lambda name: int(name.split("_")[1]))
-n_range = 2 ** np.arange(4, 8, dtype=int)
+n_range = np.array(resolutions)
 errors_ni_0 = np.zeros(n_range.size)
 errors_ni_mid = np.zeros(n_range.size)
 
@@ -24,34 +22,28 @@ fig_profile.suptitle("Profiles")
 for i, n in enumerate(n_range):
     nx = 2 * n
     ny = n
-    dx = Lx / nx
-    dy = Ly / ny
-    x = np.arange(dx / 2 - G * dx, Lx + G * dx, dx)
-    y = np.arange(dy / 2 - G * dy, Ly + G * dy, dy)
-    with h5py.File(
-        f"{file_path}/{outputs[i]}",
-        "r",
-    ) as f:
-        ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
-
+    snapshot = vls.open(f"{archive_dir}/{outputs[i]}")[0]
+    ni = snapshot["ni"].structured
+    x = np.unique(snapshot.mesh.centers[:, 0])
+    y = np.unique(snapshot.mesh.centers[:, 1])
     X, Y = np.meshgrid(x, y, indexing="ij")
-    # y=0 (j=G)
+    # y=0 (j=0)
     total_step = int(outputs[i].split("_")[2].split(".")[0])
     CFL = 1.0
-    dt = CFL * dx / 1.0
+    dt = CFL * (Lx / nx) / 1.0
     ni_exact = np.exp(-(((X - 0.2 - 0.1 * total_step * dt) / 0.05) ** 2))
-    ni_exact[(X - 0.375) ** 2 + Y**2 <= 0.125**2] = 0
-    ni_exact[(X > 0.375) & (Y <= 0.125)] = 0
+    ni_exact[(X - CENTER_X) ** 2 + Y**2 <= RADIUS**2] = 0
+    ni_exact[(X > CENTER_X) & (Y <= RADIUS)] = 0
 
     norm = np.inf
-    ni_exact_0 = ni_exact[G:-G, G]
-    errors_ni_0[i] = np.linalg.norm(ni[G:-G, G] - ni_exact_0, norm)
-    ax_profile[0].plot(x[G:-G], ni[G:-G, G], "o-")
+    ni_exact_0 = ni_exact[:, 0]
+    errors_ni_0[i] = np.linalg.norm(ni[:, 0] - ni_exact_0, norm)
+    ax_profile[0].plot(x, ni[:, 0], "o-")
 
     # y=0.25 (j=ny//2)
-    ni_exact_mid = ni_exact[G:-G, ny // 2 + G]
-    errors_ni_mid[i] = np.linalg.norm(ni[G:-G, ny // 2 + G] - ni_exact_mid, norm)
-    ax_profile[1].plot(x[G:-G], ni[G:-G, ny // 2 + G], "s-")
+    ni_exact_mid = ni_exact[:, ny // 2]
+    errors_ni_mid[i] = np.linalg.norm(ni[:, ny // 2] - ni_exact_mid, norm)
+    ax_profile[1].plot(x, ni[:, ny // 2], "s-")
 
 # convergence table
 print(f"Convergence at y=0 (norm = {np.inf}):")
@@ -62,7 +54,7 @@ for i, n in enumerate(n_range):
         order_ni = np.nan
     else:
         order_ni = np.log(errors_ni_0[i - 1] / errors_ni_0[i]) / np.log(2)
-    print(f"{n:5d} " f"{errors_ni_0[i]:14.2e} {order_ni:8.2f}")
+    print(f"{n:5d} {errors_ni_0[i]:14.2e} {order_ni:8.2f}")
 
 print(f"\nConvergence at y=0.25 (norm = {np.inf}):")
 print(f"{'N':>5} {'Err_ni':>14} {'Order':>8}")
@@ -72,7 +64,7 @@ for i, n in enumerate(n_range):
         order_ni = np.nan
     else:
         order_ni = np.log(errors_ni_mid[i - 1] / errors_ni_mid[i]) / np.log(2)
-    print(f"{n:5d} " f"{errors_ni_mid[i]:14.2e} {order_ni:8.2f}")
+    print(f"{n:5d} {errors_ni_mid[i]:14.2e} {order_ni:8.2f}")
 
 plt.figure()
 line_0 = plt.loglog(1 / n_range, errors_ni_0, "o-", label="ni, y=0")

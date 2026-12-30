@@ -1,4 +1,8 @@
-apptainer shell --nv \
-  --no-home \
-  --bind ~/.ssh \
-  --overlay .devcontainer/overlay .devcontainer/kokkos_cuda.sif
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+if (( $# == 0 )); then
+    set -- bash -i
+fi
+exec uv run --locked "$@"

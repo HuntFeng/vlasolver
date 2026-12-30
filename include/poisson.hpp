@@ -29,14 +29,32 @@ struct PoissonBCPair {
           val(v) {}
 };
 
-template <typename PoissonSolverType>
-class PoissonSolver {
+struct State;
+
+/**
+ * Field solver interface: given state.rho, compute state.phi and state.E.
+ *
+ * Contract: state.poisson_bc_map, state.jump_a and state.jump_b are already filled when solve()
+ * is called (Simulation runs the Stage::PotentialBC and Stage::JumpConditions hooks once before
+ * each solve). The solver only reads them; it never calls back into user code.
+ *
+ * GPU rule: this class has a vtable, so subclasses must not use KOKKOS_CLASS_LAMBDA. Each solver
+ * keeps its numerics in a non-polymorphic implementation class and owns it.
+ */
+class PoissonSolverBase {
   public:
-    PoissonSolver() {}
+    virtual ~PoissonSolverBase() = default;
 
-    void solve() const { return static_cast<PoissonSolverType*>(this)->solve(); }
+    /**
+     * Bind to `s` and allocate scratch space. Called once from Simulation::initialize(), after
+     * eta, the normals and the permittivity are final and before the first solve(). solve() and
+     * compute_electric_field() must be given the same State.
+     */
+    virtual void setup(State& s) = 0;
 
-    void compute_electric_field() const {
-        return static_cast<PoissonSolverType*>(this)->compute_electric_field();
-    }
+    /** Solve for s.phi from s.rho, s.poisson_bc_map, s.jump_a and s.jump_b. */
+    virtual void solve(State& s) = 0;
+
+    /** Fill s.E from s.phi (and the jump conditions at cut cells). */
+    virtual void compute_electric_field(State& s) = 0;
 };

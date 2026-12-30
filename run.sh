@@ -6,9 +6,10 @@
 #SBATCH --account=CHEN_CUI
 #SBATCH --output=output_%j.log
 
-module load apptainer
-stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif cmake --build build -j
-stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/star ./examples/star/input.ini
-# stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/sheath ./examples/sheath/input.ini
-# stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/sheath_rough_wall ./examples/sheath_rough_wall/input.ini
-# stdbuf -oL -eL apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/cylinder ./examples/cylinder/input.ini
+set -euo pipefail
+
+# Submit from the repository root after installing into .venv.
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
+example=${1:-star}
+if (( $# )); then shift; fi
+exec srun --ntasks=1 "$PWD/.venv/bin/python" -u "examples/$example/main.py" "$@"

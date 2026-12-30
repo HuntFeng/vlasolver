@@ -1,10 +1,12 @@
 import os
 
-import h5py
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_bvp
+
+import vlasolver as vls
+from config import parse_config
 
 plt.rcParams.update(
     {
@@ -18,86 +20,29 @@ plt.rcParams.update(
     }
 )
 
-# Animation parameters
-total_steps = 3000  # User can modify this
-frame_interval = 30  # User can modify this (step interval between frames)
-start_step = 0  # Starting step
-
-# Grid parameters
-nx, ny, nvx, nvy = 10, 125, 30, 110
-x_min, y_min = 0, 0
-Lx, Ly = 1, 20
-
-vx_min_e, vy_min_e = -4, -5
-Lvx_e, Lvy_e = 8, 10
-# in calculation, the ranges are devided by vr
-vx_min_i, vy_min_i = -4, -15
-Lvx_i, Lvy_i = 8, 16
-G = 3
-is_include_ghost = False
-Te = 1.0  # eV
-Ti = 0.1  # eV
-me = 1.0
-mi = 2 * 1836.0
-mr = mi / me
-Tr = Ti / Te
-vr = np.sqrt(Tr / mr)
-u0 = np.sqrt(Te / mi)
-
+cfg = parse_config()
+ny = cfg.ny
+total_steps = cfg.total_steps
+frame_interval = cfg.diag_steps
+start_step = 0
+Tr = cfg.Ti / cfg.Te
 file_path = os.path.dirname(os.path.realpath(__file__))
 
 
 def load_data(step):
     """Load data for a given step"""
     try:
-        with h5py.File(
-            f"{file_path}/../../data/sheath/output_{step:04d}.h5",
-            "r",
-        ) as f:
-            ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
-            ne = f["VTKHDF/CellData/ne"][:].reshape(nx + 2 * G, ny + 2 * G)
-            phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
-
-        if not is_include_ghost:
-            ni = ni[G:-G, G:-G]
-            ne = ne[G:-G, G:-G]
-            phi = phi[G:-G, G:-G] / (2 * Tr)
-
-        return ni, ne, phi
+        snapshot = vls.open(f"{cfg.out_dir}/output_{step:06d}.h5")[0]
     except FileNotFoundError:
         return None, None, None
+    ni = snapshot["ni"].structured
+    ne = snapshot["ne"].structured
+    phi = snapshot["phi"].structured / (2 * Tr)
+    return ni, ne, phi
 
 
-# Create coordinate arrays
-if is_include_ghost:
-    dx, dy = Lx / nx, Ly / ny
-    x = np.arange(x_min - G * dx + dx / 2, x_min + Lx + G * dx, dx)
-    y = np.arange(y_min - G * dy + dy / 2, y_min + Ly + G * dy, dy)
-    dvx_e, dvy_e = Lvx_e / nvx, Lvy_e / nvy
-    vx_e = np.arange(
-        vx_min_e - G * dvx_e + dvx_e / 2, vx_min_e + Lvx_e + G * dvx_e, dvx_e
-    )
-    vy_e = np.arange(
-        vy_min_e - G * dvy_e + dvy_e / 2, vy_min_e + Lvy_e + G * dvy_e, dvy_e
-    )
-    dvx_i, dvy_i = Lvx_i / nvx, Lvy_i / nvy
-    vx_i = np.arange(
-        vx_min_i - G * dvx_i + dvx_i / 2, vx_min_i + Lvx_i + G * dvx_i, dvx_i
-    )
-    vy_i = np.arange(
-        vy_min_i - G * dvy_i + dvy_i / 2, vy_min_i + Lvy_i + G * dvy_i, dvy_i
-    )
-else:
-    dx, dy = Lx / nx, Ly / ny
-    x = np.arange(x_min + dx / 2, x_min + Lx, dx)
-    y = np.arange(y_min + dy / 2, y_min + Ly, dy)
-
-    dvx_e, dvy_e = Lvx_e / nvx, Lvy_e / nvy
-    vx_e = np.arange(vx_min_e + dvx_e / 2, vx_min_e + Lvx_e, dvx_e)
-    vy_e = np.arange(vy_min_e + dvy_e / 2, vy_min_e + Lvy_e, dvy_e)
-    dvx_i, dvy_i = Lvx_i / nvx, Lvy_i / nvy
-    vx_i = np.arange(vx_min_i + dvx_i / 2, vx_min_i + Lvx_i, dvx_i)
-    vy_i = np.arange(vy_min_i + dvy_i / 2, vy_min_i + Lvy_i, dvy_i)
+height = cfg.Ly
+y = (np.arange(ny) + 0.5) * height / ny
 
 # === Analytical sheath potential ===
 # Collisionless Bohm sheath solved as a boundary-value problem in normalized
@@ -106,9 +51,9 @@ else:
 # equation
 #     d^2 phi / dy^2 = n_e - n_i = exp(phi) - 1/sqrt(1 - 2*phi),
 # with phi = phi_w at the wall and phi = 0 in the bulk.
-y_wall = 0.0  # wall surface where the sheath begins (in Debye lengths)
-phi_w = -np.log(np.sqrt(mi / (2 * np.pi * me)))  # wall potential in Te/e
-L_sheath = Ly - y_wall  # wall-to-bulk distance in Debye lengths
+y_wall = 0.0
+phi_w = cfg.phi_w
+L_sheath = cfg.Ly - y_wall  # wall-to-bulk distance in Debye lengths
 
 
 def sheath_ode(s, y):
@@ -121,10 +66,12 @@ def sheath_ode(s, y):
 
 
 def bc(ya, yb):
-    return np.array([
-        ya[0] - phi_w,  # wall potential
-        yb[0],  # bulk (plasma) potential = 0
-    ])
+    return np.array(
+        [
+            ya[0] - phi_w,  # wall potential
+            yb[0],  # bulk (plasma) potential = 0
+        ]
+    )
 
 
 s_mesh = np.linspace(0.0, L_sheath, 400)
@@ -167,8 +114,6 @@ if ni_init is not None and ne_init is not None and phi_init is not None:
     ax1.set_xlim(y.min(), y.max())
     ax1.set_ylim(-18.0, 1.0)
 
-    ne_slice_init = ne_init[ne_init.shape[0] // 2, :]
-    ni_slice_init = ni_init[ni_init.shape[0] // 2, :]
     ax2.set_xlim(y.min(), y.max())
     ax2.set_ylim(0.0, 1.2)
 

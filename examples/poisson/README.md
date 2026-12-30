@@ -8,31 +8,23 @@ A 2D Poisson equation on $[-1, 1]^2$ with a star-shaped immersed interface:
 
 $$\phi(x,y) = r - (0.5 + 0.15 \sin(5\theta))$$
 
-centered at $(\tfrac{\sqrt{5}}{50}, \tfrac{\sqrt{3}}{50})$. The dielectric permittivity is $1$ (outside) and $10$ (inside). Exact solutions for $u$ and the jump conditions are known analytically, so the numerical solution can be compared directly.
-
-## Build
-
-From the project root:
-
-```bash
-cmake -B build && cmake --build build --target poisson
-```
+centered at $(\tfrac{\sqrt{5}}{50}, \tfrac{\sqrt{3}}{50})$. The dielectric permittivity is $10$ (outside) and $1$ (inside). Exact solutions for $u$ and the jump conditions are known analytically, so the numerical solution can be compared directly.
 
 ## Run
 
-```bash
-./examples/poisson/run.sh
-```
-
-Sweeps resolutions $n = 16, 32, 64, 128, 256$.
-
-## Verify
+From the repository root, after [installation](../../README.md#install-from-source), run
 
 ```bash
-python examples/poisson/convergence.py
+OMP_NUM_THREADS=4 uv run python examples/poisson/main.py
+uv run --with-requirements examples/poisson/requirements.txt python examples/poisson/convergence.py
 ```
 
-The script compares numerical $\phi$ and $\mathbf{E}$ against the exact solution and reports the $L^\infty$ convergence order. Expect roughly 2nd-order for both.
+The solver writes or replaces `poisson_{n}_000000.h5` in this directory for grids
+of size 16, 32, 64, 128 and 256. The plotting script reads all five files.
+Use `--ci` for just the 16 and 32 grids in `data/ci/poisson/`, or
+`--out-dir PATH` to override the output directory. Pass the same options to both scripts.
+
+The [native test](../../tests/cpp/test_poisson.cpp) checks the two coarsest grids in memory.
 
 ## Results
 

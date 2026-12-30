@@ -9,13 +9,9 @@ reports/
 *.mp4
 !**/figures/*.png
 .DS_Store
-.devcontainer/*
-!.devcontainer/*.def
-!.devcontainer/*.yaml
-!.devcontainer/*Dockerfile
+.devcontainer/
 *.log
 *.out
-dev.sh
 .venv/
 __pycache__/
 **/*.npz

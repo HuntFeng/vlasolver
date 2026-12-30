@@ -4,42 +4,18 @@ Pure advection — the Vlasov equation without a Poisson solver. A Gaussian dens
 
 All boundaries are periodic. This tests the advection operator and immersed boundary.
 
-## Build
-
-From the project root:
-
-```bash
-cmake -B build && cmake --build build --target advection
-```
-
 ## Run
 
-```bash
-./examples/advection/run.sh
-```
-
-This sweeps resolutions $n = 16, 32, 64, 128, 256$.
-
-## Verify
+After [building the native tests](../../README.md#building), run
 
 ```bash
-python examples/advection/convergence.py
+OMP_NUM_THREADS=4 ctest --test-dir build-native -R '^advection$' -V
 ```
 
-The script computes the $L^\infty$ error against the exact advected solution and reports the convergence order.
+[The C++ test](../../tests/cpp/test_advection.cpp) checks errors at resolutions
+16, 32 and 64 in memory. The plots below and the Python plotting scripts in this
+directory refer to archived HDF5 runs.
 
 ## Results
 
 ![Convergence](figures/convergence_advection.png)
-
-- Convergence order is 3 in free space
-- Convergence order is 2 with presents of boundary
-
-## Plottings and Anime
-After running `run.sh`
-```bash
-# plottings
-python examples/advection/plottings.py
-# generate anime
-python examples/advection/make_anime.py
-```

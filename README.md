@@ -1,239 +1,334 @@
-# Noise-Free Grid-based Vlasov Modeling of Plasma-Object Interactions via a Unified Ghost-Fluid Immersed-Boundary Method
+# Vlasolver
 
-Vlasolver is a high-performance C++ code for simulating the **Vlasov-Poisson system** on Cartesian grids with **complex boundaries** (objects embedded in the plasma domain). It is built on the [Kokkos](https://github.com/kokkos/kokkos) ecosystem for performance portability across CPUs and GPUs (CUDA, HIP, OpenMP, Serial, etc).
+A unified second-order immersed-boundary and ghost-fluid method on a single Cartesian mesh for the Vlasov-Poisson system with complex boundaries.
 
-Plasma flow around a star!
-|Number density (Ion) | Potential |
-|--|--|
-| ![Star](examples/star/figures/number_density.png) | ![Star](examples/star/figures/potential.png) |
+Simulate the Vlasov–Poisson system on Cartesian grids with embedded objects.
 
-## Table of Contents
+Define species, boundaries and diagnostics in Python. Run the C++ solver on CPUs with OpenMP or NVIDIA GPUs with CUDA.
 
-- [Overview](#overview)
-- [Prerequisites](#prerequisites)
-- [Installation](#installation)
-  - [Option A: Apptainer (Recommended)](#option-a-apptainer-recommended)
-  - [Option B: Manual Installation](#option-b-manual-installation)
-- [Usage](#usage)
-  - [Building](#building)
-  - [Running an Example](#running-an-example)
-  - [Available Examples](#available-examples)
-  - [Running on an HPC Cluster](#running-on-an-hpc-cluster)
-- [Python Post-Processing](#python-post-processing)
-- [Advanced](#advanced)
-  - [Development in Container](#development-in-container)
-  - [Debugging](#debugging)
-  - [Profiling](#profiling)
-- [Contribution](#contribution)
-- [References](#references)
+**Plasma flow around a star**
 
-## Overview
+| Ion number density | Potential |
+| --- | --- |
+| ![Ion number density around a star](examples/star/figures/number_density.png) | ![Electric potential around a star](examples/star/figures/potential.png) |
 
-- **Second Order Accuracy**: Entire code is 2nd order accurate
-- **Positivity Preserving**: A boundary-aware advection scheme with a modified positivity-preserving flux limiter[^xiong2014]
-- **Immersed Boundary Method**: Vlasov solver uses IBM for complex boundary handling
-- **Boundary-Capturing Poisson Solvers**:
-  - 1st-order solver with red-black Gauss-Seidel iterative solving[^liu2000]
-  - 2nd-order solver with GMRES & ILU preconditioner[^cho2019]
-- **Unified Coupling**: Both Vlasov and Poisson solvers share the same Cartesian grid
-- **Two simulation modes:**
-  - **Full** — Multi-species code
-  - **Reduced** — Single ion species with Boltzmann electrons
-- **HDF5 output** in VTKHDF format for visualization with ParaView or the included Python tools.
+## Install from source
 
-## Prerequisites
+You'll need a C++20 compiler with OpenMP. The default build downloads Kokkos
+and KokkosKernels. See [build options](#build-options) for CUDA prerequisites and existing packages.
 
-- **Apptainer** (recommended) or manual installation of dependencies
-- If using the provided container definition: an NVIDIA GPU with CUDA support. Kokkos also supports other backends (HIP, OpenMP, Serial, etc.) — you can customize `.devcontainer/kokkos_cuda.def` accordingly.
-
-If you are using an HPC cluster, Apptainer is typically available as a module (`module load apptainer`).
-
-## Installation
-
-### Option A: Apptainer (Recommended)
-
-Apptainer provides an isolated, reproducible environment with all dependencies pre-configured. This is the fastest way to get started.
-
-**1. Install Apptainer:**
+From the repository root, choose one build and check the backend.
 
 ```bash
-# On your own machine
-sudo apt install apptainer
-
-# On an HPC cluster
-module load apptainer
-```
-
-**2. Build the container image:**
-
-```bash
-apptainer build .devcontainer/kokkos_cuda.sif .devcontainer/kokkos_cuda.def
-```
-
-This creates a SIF image containing CUDA 12.3, Kokkos 4.5, HDF5, HighFive, and all other required libraries. To use a different backend (e.g., HIP or CPU-only), edit `.devcontainer/kokkos_cuda.def` to adjust the Kokkos configuration before building. Building takes a few minutes the first time but only needs to be done once.
-
-**3. You're ready.** Skip to [Usage](#usage).
-
-### Option B: Manual Installation
-
-All dependencies and their exact build recipes are documented in `.devcontainer/kokkos_cuda.def`. Use this file as your reference — you can modify it to use different Kokkos backends (swap `CUDA` for `HIP`, or use `OpenMP`/`Serial` only for CPU execution). The required libraries are:
-
-| Dependency | Version | Notes |
-|---|---|---|
-| CUDA | ≥ 12.3 | GPU toolchain (optional — only needed for CUDA backend) |
-| Kokkos | 4.5.01 | `CUDA`, `OpenMP`, `Serial` backends (customize backends as needed) |
-| KokkosKernels | 4.5.01 | Sparse linear algebra |
-| HDF5 | 1.14.5 | Parallel I/O |
-| HighFive | 2.10.1 | C++ HDF5 wrapper |
-| libinih | (system) | INI file parsing |
-
-After installing dependencies, configure CMake with C++20 and the same Kokkos backends you intend to use:
-
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20
-cmake --build build
-```
-
-## Usage
-
-### Building
-
-```bash
-# Configure (inside Apptainer)
-apptainer run --nv .devcontainer/kokkos_cuda.sif cmake -B build
-
-# Build all targets
-apptainer run --nv .devcontainer/kokkos_cuda.sif cmake --build build
-```
-
-For a release build, add `-DCMAKE_BUILD_TYPE=Release` to the configure step.
-
-### Running an Example
-
-All examples take an input file as their only argument:
-
-```bash
-apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/cylinder ./examples/cylinder/input.ini
-```
-
-Output is written in HDF5 format to the folder specified in the input file.
-
-### Available Examples
-
-| Example | Executable | Description |
-|---|---|---|
-| Cylinder | `./build/cylinder` | Plasma flow past a charged cylinder (reduced model, 1st-order Poisson) |
-| Star | `./build/star` | Plasma flow past a star-shaped obstacle (reduced model, 2nd-order Poisson) |
-| Sheath | `./build/sheath` | Plasma sheath formation (full two-species model) |
-| Sheath (Rough Wall) | `./build/sheath_rough_wall` | Sheath with a rough wall boundary |
-| Advection | `./build/advection` | Pure advection test — Gaussian blob around a cylinder (no Poisson) |
-| Poisson | `./build/poisson` | Standalone Poisson interface problem with error analysis |
-
-Each example has its own input file under `examples/<name>/input.ini`.
-
-### Running on an HPC Cluster
-
-A sample SLURM script:
-
-```bash
-#!/bin/bash
-#SBATCH --gpus=1
-#SBATCH --time=06:00:00
-#SBATCH --job-name=vlasolver
-#SBATCH --output=vlasolver_%j.out
-
-module load apptainer
-
-apptainer run --nv .devcontainer/kokkos_cuda.sif cmake -B build
-apptainer run --nv .devcontainer/kokkos_cuda.sif cmake --build build
-apptainer run --nv .devcontainer/kokkos_cuda.sif ./build/star ./examples/star/input.ini
-```
-
-See `run.sh` for a complete example.
-
-## Python Post-Processing
-
-The included Python package provides visualization and analysis tools for simulation output.
-
-```bash
-# Install with uv (recommended)
+# OpenMP on CPUs is the default build
 uv sync
 
-# Or with pip
-pip install -e .
+# For CUDA build
+# AMPERE80 targets the NVIDIA A100. Replace it with your GPU architecture.
+CMAKE_ARGS="-DVLASOLVER_CUDA=ON -DKokkos_ARCH_AMPERE80=ON" uv sync
+
+uv run python -c "import vlasolver as vls; print(vls.backend)"
 ```
 
-Dependencies include `h5py`, `matplotlib`, `numpy`, `scipy`, and `sympy`. The package reads HDF5 output files and provides plotting and analysis utilities.
+`uv sync` creates a Python 3.14 environment with CMake and installs
+Vlasolver in editable mode. After editing Python or C++ files, just rerun your script.
+Vlasolver rebuilds changed C++ code on import.
 
-## Advanced
+For a regular install with pip, run `python -m pip install .` in an active
+Python 3.14 virtual environment. Use `python` in place of `uv run python` below.
 
-### Development in Container
+## Run an example
 
-The Apptainer image is immutable. To install additional tools (LSP servers, editors, etc.), create a writable overlay:
+Each Python example keeps shared settings in its own `config.py`. Run the
+simulation and its plotting or animation scripts from the same directory.
+For a small regression run, pass `--ci` to both the simulation and the
+scripts that read its snapshots.
+
+The cylinder simulation writes HDF5 snapshots to `data/cylinder/`.
+Rerunning replaces snapshots with matching names. The plot uses step 300.
 
 ```bash
-mkdir -p .devcontainer/overlay
-apptainer shell --no-home --fakeroot --overlay .devcontainer/overlay .devcontainer/kokkos_cuda.sif
+uv run python examples/cylinder/main.py
+uv run --with-requirements examples/cylinder/requirements.txt \
+    python examples/cylinder/make_plots.py
 ```
 
-Once your tools are installed, use the overlay for daily development:
+With pip, install the plotting dependencies first with
+`python -m pip install -r examples/cylinder/requirements.txt`, then run
+`python examples/cylinder/make_plots.py`.
+
+## Write a simulation
+
+Save this as `main.py` and run `uv run python main.py`. It prints the mean ion
+density at steps 0, 2, 4 and 5.
+
+```python
+import numpy as np
+import vlasolver as vls
+
+with vls.session():
+    grid = vls.Grid(n=(8, 9), ngc=3, origin=(0, 0), size=(1, 1))
+    velocity = vls.VelocityGrid(n=(4, 6), lower=(-2, -3), upper=(2, 3))
+    ion = vls.Species(
+        "i",
+        m=1,
+        q=1,
+        T=1,
+        velocity=velocity,
+        boundary_conditions={"x": "periodic", "y": "periodic"},
+    )
+    sim = vls.Simulation(grid, [ion])
+    sim.dt = 0.001
+    sim.set_surface(np.ones(grid.shape))
+    sim.set_f(0, np.full(sim.distribution_shape, 1 / 24))
+
+    def report_density(state):
+        g = state.grid.ngc
+        density = state.get_n(0)[g:-g, g:-g]
+        print(state.step_index, state.time, density.mean())
+
+    sim.add_diagnostic(report_density, period=2, initial=True, final=True)
+    sim.initialize()
+    sim.run(5)
+```
+
+- Use one `vls.session()` per process. It can hold several simulations.
+- `grid.n` gives interior spatial counts in `(x, y)` order. `grid.shape`
+  includes ghosts. Distributions use `sim.distribution_shape` in
+  `(x, y, vx, vy)` order, including ghosts on all four axes.
+- Both grids accept `lower` and `upper` or `origin` and `size`. Specify exact
+  counts with `n` or target spacings with `widths`. For example,
+  `vls.Grid(lower=(0, 0), upper=(1, 1), widths=(0.3, 0.2))` gives
+  `n=(3, 5)` and `widths=(1/3, 1/5)`. Counts round to the nearest positive
+  integer, with ties rounded up. The domain stays fixed.
+- Each species has its own velocity bounds, and species must share
+  `velocity.n`. Use `ion.velocity.widths`, `ion.velocity.edges`
+  and `ion.velocity.centers()` for the resolved bin widths, edge arrays and
+  broadcastable centers. Use `grid.velocity_centers(ion, ghosts=True)` to
+  include ghost bins. Species indices start at zero.
+- For a self-consistent field, set `grid` boundary conditions and call
+  `sim.set_poisson_solver(vls.Poisson1stOrder())` before initialization.
+  [Star](examples/star/main.py) uses the second-order solver.
+
+### Boundary conditions
+
+Use `boundary_conditions` on the grid for the potential and on each species
+for its distribution. Specify both faces with `x` or `y`, or use `x_low`,
+`x_high`, `y_low` and `y_high`. Periodic faces must be paired. An axis and
+one of its faces cannot appear together.
+
+```python
+from vlasolver import bc
+
+grid = vls.Grid(
+    n=(32, 64),
+    lower=(0.0, 0.0),
+    upper=(1.0, 2.0),
+    boundary_conditions={
+        "x": "periodic",
+        "y_low": "neumann",
+        "y_high": bc.Dirichlet(lambda x, y, t: -2 * np.sin(t)),
+    },
+)
+ion = vls.Species(
+    "i",
+    1.0,
+    1.0,
+    1.0,
+    vls.VelocityGrid(n=(16, 16), origin=(-4.0, -4.0), size=(8.0, 8.0)),
+    boundary_conditions={
+        "x": "periodic",
+        "y_low": "absorbing",
+        "y_high": bc.Injecting(lambda x, y, vx, vy: np.exp(-(vx**2) - vy**2)),
+    },
+)
+wall = vls.ImmersedObject(
+    geometry=lambda x, y: y - 0.25,
+    potential_bc=bc.Dielectric(permittivity=4.0, surface_charge=bc.LocalCharge(0.0)),
+    particle_bc=bc.Absorbing(),
+)
+sim = vls.Simulation(grid, [ion], objects=[wall])
+sim.set_poisson_solver(vls.Poisson1stOrder(omega=1.0))
+sim.add_diagnostic(vls.Diagnostic(fields=["phi", "ni", "sigma"], period=10))
+sim.initialize()
+sigma = sim.get_surface_charge(wall)
+```
+
+Run this setup inside `vls.session()`. The default ghost width is three.
+
+* Grid faces default to zero Neumann. `bc.Neumann(gradient)` specifies
+  $\partial\phi/\partial x$ or $\partial\phi/\partial y$ in potential per
+  length, with the positive coordinate direction on both faces. Use
+  `"symmetric"` for even reflection across an edge. `"dirichlet"` fixes zero.
+* `bc.Dirichlet(value)` accepts a scalar, a full spatial array, a ghost
+  slab, a tangential vector including ghosts, or a function of `(x, y)` or
+  `(x, y, t)`. Coordinates are ghost cell centers. Static profiles run once.
+  Timed profiles run at initialization and at each step midpoint.
+* In a species dictionary, unspecified faces are open. `"open"` copies
+  the nearest interior distribution. `"absorbing"` zeros incoming particles.
+  `"reflecting"` reverses normal velocity on a symmetric velocity grid.
+  Injection replaces incoming particles only. Its array or setup function
+  must broadcast to the face slab with spatial ghosts and interior velocities.
+  At a corner, an injecting face takes precedence over a mirror and the x
+  reservoir wins when two reservoirs meet.
+* A level set is positive in plasma and negative in solid. Supply an array
+  including ghosts or a function of `(x, y)`. Use `bc.Dirichlet(-5.)` for a
+  fixed wall. Fixed walls extend into the bottom ghost rows where they
+  intersect `y_low`. The particle condition can be `bc.Absorbing()` or a
+  mapping from each species name to that condition.
+* Dielectrics integrate signed particle flux during spatial transport.
+  Surface area per unit depth is estimated by projecting exposed grid
+  faces onto the local tangent. `bc.UniformCharge(sigma0)` returns a scalar
+  density averaged over this area and allows the potential to vary.
+  `bc.LocalCharge(sigma0)` returns a spatial array sampled in solid cells
+  adjacent to plasma, zero elsewhere. The interface must be resolved
+  inside the domain. The `sigma` diagnostic writes one spatial dataset per
+  dielectric, named `sigma_0`, `sigma_1`, etc. using indices in `sim.objects`.
+
+### Initialize spatial fields
+
+Before `sim.initialize()`, pass C-contiguous NumPy arrays of dtype `float64`
+and shape `grid.shape`. Each setter copies its inputs. The new names
+`set_surface`, `set_potential` and `set_permittivity` replace `set_eta`,
+`set_phi` and `set_eps`. Getters retain their mathematical names.
+
+```python
+x, y = grid.centers()
+surface = (x - 0.5) ** 2 + (y - 0.5) ** 2 - 0.1**2
+sim.set_surface(surface)
+sim.set_potential(np.where(surface <= 0, -5.0, 0.0))
+sim.set_permittivity(plus=np.ones_like(surface), minus=np.full_like(surface, 1000.0))
+```
+
+`grid.center(i, j)` uses full array indices. `grid.centers()` returns a column
+and row including ghosts. Use `ghosts=False` for the interior. For fields
+depending only on one coordinate, broadcast explicitly with
+`np.broadcast_to(y + 1., grid.shape).copy()`. Supply both material
+permittivities across the whole grid so the solver can interpolate each side.
+
+### Save diagnostics
+
+Register a `Diagnostic` before initialization. For example, a species named
+`i` has density `ni` and distribution `fi`.
+
+```python
+sim.add_diagnostic(
+    vls.Diagnostic(
+        fields=["ni", "phi"],
+        period=100,
+        path="data",
+        prefix="fields",
+        derived={"magnitude": lambda state: np.hypot(state.get_Ex(), state.get_Ey())},
+    )
+)
+sim.initialize()
+sim.run(350)
+```
+
+This writes steps 0, 100, 200, 300 and 350 to files such as
+`data/fields_000100.hdf`. Open `data/fields.hdf.series` in ParaView. Each
+derived function supplies one spatial dataset including ghosts. Output
+contains only active cells, including solids. You can omit `fields` for
+derived-only output. Pass `attrs` as a mapping or dataclass to supplement the
+standard step, time, time step and grid attributes. Use distinct prefixes for
+separate schedules. Use `format="h5"` for the legacy flattened `.h5` layout.
+
+Omit `period` for initial and final output only. `step()` and `advance()`
+trigger periodic output only. Use `run(n, finalize_output=False)` between
+segments to skip intermediate final snapshots. By default a nonempty
+`run()` flushes final output, and `vls.session()` closes all registered writers.
+Plain callbacks opt into initial and final calls separately. For standalone
+arrays, see [the Poisson example](examples/poisson/main.py) for direct use of
+`vlasolver.io.HDF5Writer`.
+
+### Read snapshots
+
+```python
+run = vls.open("data", prefix="fields")
+snapshot = run[-1]
+print(snapshot.step, snapshot.time, snapshot.field_time, snapshot.domain)
+print(snapshot.mesh.keys, snapshot["phi"].values)
+```
+
+`vls.open` accepts a directory, a series file or an individual file. Each
+snapshot owns its uniform mesh. Fields load on first access to `.values`.
+Request `"f"` for all distributions or `"fi"` for species i. Read them through
+`snapshot.species["i"].distribution`. Legacy flattened HDF5 files are also
+readable. `snapshot.unavailable` lists missing metadata. Existing checksum
+drivers use `format="h5"` for legacy uniform output.
+
+The default `format="hdf"` stores shared points and one quad per active
+cell under `/VTKHDF`. The solver's E components are padded with a zero z
+component for VTK. Python returns only x and y. `/VLASolver` stores base
+counts, bounds, species grids and optional distributions. Export a VTU
+fallback with `vls.io.write_vtu(snapshot, "frame.vtu", fields=["phi"])`.
+
+### Analysis and plotting
+
+```python
+import matplotlib.pyplot as plt
+
+phi = snapshot["phi"]
+fig, axes = plt.subplots(1, 2)
+artist = phi.plot(ax=axes[0], cmap="coolwarm")
+fig.colorbar(artist, ax=axes[0])
+snapshot.mesh.plot(ax=axes[1])
+uniform = phi.to_uniform(shape=(512, 256))
+```
+
+`mesh.vertices` computes four counterclockwise corners on demand. Its
+leading dimension matches `mesh.keys`, `mesh.centers`, `mesh.widths`,
+`mesh.areas` and `phi.values`. The field plot hides known solid cells by
+default. Use `mask_solid=False` to show them. For E, pass `component="x"` or
+`"y"` to plot a signed component. The default shows magnitude. Surface length
+and recorded charge arrays are accessible in `snapshot.surface`. Matplotlib
+is optional until plotting.
+
+`to_uniform` treats each cell as constant, splits it by exact rectangle
+overlap and divides the accumulated integral by the target pixel area.
+It returns a NumPy array in x, y order, followed by component axes. The
+full-domain integral includes solids by default. With `mask_solid=True`,
+solid contributions are zero and partially covered pixels retain their full
+area denominator.
+
+## Build options
+
+Set the variables below before installing. If you change build options later,
+run `uv sync --reinstall-package vlasolver` or repeat `python -m pip install .`.
+
+For CUDA, put `nvcc` on `PATH`, use a supported host compiler and leave
+`CXX` unset for automatic wrapper selection.
+
+| Flag | Default | Explanation |
+|---|---|---|
+| `-DVLASOLVER_CUDA` | `OFF` | Use OpenMP on CPUs (default). |
+| `-DKokkos_ARCH_AMPERE80` | `OFF` | For an NVIDIA A100, set this flag and `VLASOLVER_CUDA` to `ON`. |
+| `-DVLASOLVER_FETCH_KOKKOS` | `ON` for Python, `OFF` for C++ | Set to `OFF` to use installed Kokkos and KokkosKernels. |
+| `-DCMAKE_BUILD_TYPE` | `Release` | Optimize for performance. Python installs default to Release and standalone C++ builds default to Debug. |
+
+For installed packages, export `Kokkos_ROOT` and `KokkosKernels_ROOT` or set
+`CMAKE_PREFIX_PATH` to their shared prefix. Use compatible compilers and
+backends, position-independent static libraries and KokkosKernels with
+experimental sparse solvers enabled. For external CUDA, export
+`CXX="$Kokkos_ROOT/bin/nvcc_wrapper"`.
+
+## Standalone C++ build
+
+To use Vlasolver directly from C++, run these commands from the repository
+root with CMake 3.22 or newer. This builds the OpenMP library in Release
+mode and downloads Kokkos and KokkosKernels.
 
 ```bash
-apptainer shell --nv \
-  --no-home \
-  --bind ~/.ssh \
-  --overlay .devcontainer/overlay .devcontainer/kokkos_cuda.sif
+cmake -B build-native -DCMAKE_BUILD_TYPE=Release -DVLASOLVER_FETCH_KOKKOS=ON
+cmake --build build-native --parallel 4
+cmake --install build-native --prefix "$PWD/build-install"
 ```
 
-The `dev.sh` script in the repository automates this.
+Add the absolute path to `build-install` to `CMAKE_PREFIX_PATH` when
+configuring your project. In your [CMakeLists.txt](tests/consumer/CMakeLists.txt),
+replace `my_app` with your target name.
 
-### Debugging
-
-Build with debug symbols:
-
-```bash
-apptainer run --nv .devcontainer/kokkos_cuda.sif cmake -DCMAKE_BUILD_TYPE=Debug -B build
-apptainer run --nv .devcontainer/kokkos_cuda.sif cmake --build build
+```cmake
+find_package(vlasolver CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE vlasolver::vlasolver)
 ```
-
-Then run with a debugger:
-
-```bash
-# CPU / host code
-gdb ./build/cylinder
-
-# CUDA kernel code
-cuda-gdb ./build/cylinder
-```
-
-### Profiling
-
-The container includes NVIDIA profiling tools. Use them to analyze GPU performance:
-
-```bash
-# Timeline profiling (Nsight Systems)
-nsys profile --stats=true ./build/star ./examples/star/input.ini
-
-# Kernel-level profiling (Nsight Compute)
-ncu --set full ./build/star ./examples/star/input.ini
-```
-
-## Contribution
-
-You are welcome to contribute! Fell free to
-- Add new examples (e.g., new geometries, physics scenarios, or test cases).
-- Implement new features (e.g., new boundary conditions, higher-order schemes, etc).
-- Improve documentation or add new Python post-processing tools.
-- Add apptainer definitions for other platforms (e.g., HIP for AMD GPUs, or CPU-only images).
-
-For major changes, please open an issue first to discuss what you would like to change.
-
-## References
-
-[^xiong2014]: Xiong, T. et al. (2014). *A high-order positivity-preserving finite volume scheme for the Vlasov-Poisson equations.*
-
-[^liu2000]: Liu, X. D. et al. (2000). *A boundary condition capturing method for Poisson's equation on irregular domains.* Journal of Computational Physics, 160(1), 151–178.
-
-[^cho2019]: Cho, H. et al. (2019). *A second-order boundary condition capturing method for solving the elliptic interface problems on irregular domains.* Journal of Scientific Computing, 81, 1512–1535.
-
-Additional reference papers are available in the `papers/` directory.

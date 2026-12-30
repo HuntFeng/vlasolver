@@ -39,10 +39,16 @@ file_path = os.path.dirname(os.path.realpath(__file__))
 try:
     run = vls.open(cfg.out_dir, prefix="output")
 except FileNotFoundError:
-    raise FileNotFoundError(f"no outputs in {cfg.out_dir} within the averaging window") from None
-snapshots = {snapshot.step: snapshot for snapshot in (vls.open(path)[0] for path in run.paths)}
+    raise FileNotFoundError(
+        f"no outputs in {cfg.out_dir} within the averaging window"
+    ) from None
+snapshots = {
+    snapshot.step: snapshot for snapshot in (vls.open(path)[0] for path in run.paths)
+}
 steps = sorted(
-    s for s in snapshots if s >= avg_start_step and (avg_end_step is None or s <= avg_end_step)
+    s
+    for s in snapshots
+    if s >= avg_start_step and (avg_end_step is None or s <= avg_end_step)
 )
 if not steps:
     raise FileNotFoundError(f"no outputs in {cfg.out_dir} within the averaging window")
@@ -52,7 +58,9 @@ for s in steps:
     snapshot = snapshots[s]
     for k in fields:
         fields[k] = fields[k] + snapshot[k].structured
-ni, ne, phi, ni_bound = (fields[k] / len(steps) for k in ["ni", "ne", "phi", "ni_bound"])
+ni, ne, phi, ni_bound = (
+    fields[k] / len(steps) for k in ["ni", "ne", "phi", "ni_bound"]
+)
 
 dt = float(snapshots[steps[0]].metadata["dt"])
 t_window = (steps[-1] - steps[0]) * dt
@@ -60,7 +68,9 @@ print(
     f"Averaging {len(steps)} outputs, steps {steps[0]}-{steps[-1]} "
     f"(t = {steps[0] * dt:g}-{steps[-1] * dt:g}, {t_window / ringing_period:.1f} ringing periods)"
 )
-avg_label = f"$\\langle\\cdot\\rangle_t$, $t\\in[{steps[0] * dt:g}, {steps[-1] * dt:g}]$"
+avg_label = (
+    f"$\\langle\\cdot\\rangle_t$, $t\\in[{steps[0] * dt:g}, {steps[-1] * dt:g}]$"
+)
 
 mesh = snapshots[steps[0]].mesh
 x = np.unique(mesh.centers[:, 0])
@@ -135,7 +145,7 @@ xx = np.linspace(
 )
 phi_a = sol.sol(xx)[0]
 plt.figure()
-line, = plt.plot(r_cut, phi[cut, jc], "o", fillstyle="none", label="simulation")
+(line,) = plt.plot(r_cut, phi[cut, jc], "o", fillstyle="none", label="simulation")
 plt.plot(xx, phi_a, "-", color=line.get_color(), label="theory")
 plt.xlabel("$r/\\lambda_D$")
 plt.ylabel("$e\\phi / k_BT_e$")

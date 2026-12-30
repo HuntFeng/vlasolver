@@ -219,7 +219,9 @@ def derive_eq30(
 
 
 # Direction: Right
-B_R, C_R, ca_R, expr_R = derive_eq30("Right", th_R, th_L, uRm, uLm, u_m1, u_p1, u_p2, dx)
+B_R, C_R, ca_R, expr_R = derive_eq30(
+    "Right", th_R, th_L, uRm, uLm, u_m1, u_p1, u_p2, dx
+)
 
 # Direction: Left
 B_L, C_L, ca_L, expr_L = derive_eq30("Left", th_L, th_R, uLm, uRm, u_p1, u_m1, u_m2, dx)

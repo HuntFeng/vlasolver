@@ -16,7 +16,9 @@ x_wall = cfg.y_wall
 
 def poisson_equation(x, y):
     # phi = y[0]
-    phi = phi_w * np.exp(-(x - x_wall) / cfg.shape_factor)  # Initial guess for potential
+    phi = phi_w * np.exp(
+        -(x - x_wall) / cfg.shape_factor
+    )  # Initial guess for potential
     dphi_dx = y[1]
     n_e = np.exp(phi)
     n_i = 1.0 / np.sqrt(1 - 2 * phi)
@@ -37,7 +39,9 @@ x = np.arange(dx / 2, L, dx)
 mask = x >= x_wall
 x_solve = x[mask]
 y_guess = np.zeros((2, x_solve.size))
-y_guess[0] = phi_w * np.exp(-(x_solve - x_wall) / cfg.shape_factor)  # Initial guess for potential
+y_guess[0] = phi_w * np.exp(
+    -(x_solve - x_wall) / cfg.shape_factor
+)  # Initial guess for potential
 solution = solve_bvp(
     poisson_equation, boundary_conditions, x_solve, y_guess, tol=1e-8, verbose=2
 )
@@ -54,7 +58,9 @@ x /= L
 # electron distribution function
 # phi = y_guess[0]
 plt.figure()
-ve = np.linspace(cfg.electron_origin[1], cfg.electron_origin[1] + cfg.electron_size[1], cfg.nvy)
+ve = np.linspace(
+    cfg.electron_origin[1], cfg.electron_origin[1] + cfg.electron_size[1], cfg.nvy
+)
 X, V = np.meshgrid(x, ve, indexing="ij")
 fe = np.exp(phi[:, None] - V**2 / 2) / np.sqrt(2 * np.pi)
 v_ce = np.sqrt(2 * (phi - phi_w)[:, None] / me)  # cutoff velocity

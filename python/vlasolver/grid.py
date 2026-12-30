@@ -14,8 +14,9 @@ def _pair(values, name):
         pair = tuple(values)
     except TypeError:
         pair = ()
-    if len(pair) != 2 or any(isinstance(v, bool) or not isinstance(v, Real)
-                             or not isfinite(v) for v in pair):
+    if len(pair) != 2 or any(
+        isinstance(v, bool) or not isinstance(v, Real) or not isfinite(v) for v in pair
+    ):
         raise ValueError(f"{name} must contain two finite numbers")
     return pair
 
@@ -28,16 +29,22 @@ def _resolve(n, widths, origin, size, lower, upper):
         size = tuple(float(b) - float(a) for a, b in zip(origin, _pair(upper, "upper")))
     origin = tuple(map(float, _pair(origin, "origin")))
     size = tuple(map(float, _pair(size, "size")))
-    if any(length <= 0 or not isfinite(x + length) or x + length <= x
-           for x, length in zip(origin, size)):
+    if any(
+        length <= 0 or not isfinite(x + length) or x + length <= x
+        for x, length in zip(origin, size)
+    ):
         raise ValueError("Each axis must have finite increasing bounds")
     if (n is None) == (widths is None):
         raise ValueError("Specify exactly one of n or widths")
     if widths is not None:
         widths = _pair(widths, "widths")
-        if any(w <= 0 or not isfinite(length / float(w)) for length, w in zip(size, widths)):
+        if any(
+            w <= 0 or not isfinite(length / float(w)) for length, w in zip(size, widths)
+        ):
             raise ValueError("widths must be positive and yield finite counts")
-        n = tuple(max(1, floor(length / float(w) + .5)) for length, w in zip(size, widths))
+        n = tuple(
+            max(1, floor(length / float(w) + 0.5)) for length, w in zip(size, widths)
+        )
     n = _pair(n, "n")
     if any(not isinstance(i, Integral) or not 1 <= i <= 2**31 - 1 for i in n):
         raise ValueError("n must contain two positive 32-bit integers")
@@ -45,8 +52,10 @@ def _resolve(n, widths, origin, size, lower, upper):
 
 
 def _centers(counts, origin, widths, padding):
-    x, y = (start + np.arange(-padding, n + padding) * h + h / 2
-            for n, start, h in zip(counts, origin, widths))
+    x, y = (
+        start + np.arange(-padding, n + padding) * h + h / 2
+        for n, start, h in zip(counts, origin, widths)
+    )
     return x[:, None], y[None, :]
 
 
@@ -58,7 +67,9 @@ class VelocityGrid:
     origin: tuple[float, float]
     size: tuple[float, float]
 
-    def __init__(self, n=None, *, lower=None, upper=None, origin=None, size=None, widths=None):
+    def __init__(
+        self, n=None, *, lower=None, upper=None, origin=None, size=None, widths=None
+    ):
         n, origin, size = _resolve(n, widths, origin, size, lower, upper)
         object.__setattr__(self, "n", n)
         object.__setattr__(self, "origin", origin)
@@ -79,8 +90,10 @@ class VelocityGrid:
     @property
     def edges(self):
         """One 1D array of bin edges per axis."""
-        return tuple(np.linspace(x, x + length, n + 1)
-                     for x, length, n in zip(self.origin, self.size, self.n))
+        return tuple(
+            np.linspace(x, x + length, n + 1)
+            for x, length, n in zip(self.origin, self.size, self.n)
+        )
 
     def centers(self, padding=0):
         """Return bin centers as a column and a row for broadcasting."""
@@ -90,8 +103,18 @@ class VelocityGrid:
 class Grid(_core.Grid):
     """Base spatial grid. Requested widths round to nearest counts, ties up."""
 
-    def __new__(cls, n=None, ngc=3, origin=None, size=None, *, lower=None, upper=None,
-                widths=None, boundary_conditions=None):
+    def __new__(
+        cls,
+        n=None,
+        ngc=3,
+        origin=None,
+        size=None,
+        *,
+        lower=None,
+        upper=None,
+        widths=None,
+        boundary_conditions=None,
+    ):
         n, origin, size = _resolve(n, widths, origin, size, lower, upper)
         # Standalone spatial solvers accept a native Grid with unused velocity axes.
         grid = super().__new__(cls, (*n, 1, 1), ngc, origin, size)
@@ -127,6 +150,8 @@ class Grid(_core.Grid):
         counts = species[0].velocity.n
         for sp in species[1:]:
             if sp.velocity.n != counts:
-                raise ValueError("Both uniform and AMR solvers require shared velocity counts "
-                                 f"across species, got {counts} and {sp.velocity.n} for {sp.name}")
+                raise ValueError(
+                    "Both uniform and AMR solvers require shared velocity counts "
+                    f"across species, got {counts} and {sp.velocity.n} for {sp.name}"
+                )
         return _core.Grid(self.n + counts, self.ngc, self.origin, self.size)

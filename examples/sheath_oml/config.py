@@ -19,14 +19,26 @@ class Config:
     avg_start_step: int = 100
 
     def profile_parameters(self, *, rmax=None):
-        return dict(a=self.radius, rmax=self.profile_radius if rmax is None else rmax,
-                    Tr=self.temperature_ratio, mr=self.mass_ratio, outer_bc="dirichlet")
+        return dict(
+            a=self.radius,
+            rmax=self.profile_radius if rmax is None else rmax,
+            Tr=self.temperature_ratio,
+            mr=self.mass_ratio,
+            outer_bc="dirichlet",
+        )
 
 
 def parse_config():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ci", action="store_true", help="use the small regression case")
+    parser.add_argument(
+        "--ci", action="store_true", help="use the small regression case"
+    )
     if parser.parse_args().ci:
-        return Config(n=(32, 32, 16, 16), total_steps=4, diag_steps=2,
-                      out_dir="data/ci/sheath_oml", avg_start_step=0)
+        return Config(
+            n=(32, 32, 16, 16),
+            total_steps=4,
+            diag_steps=2,
+            out_dir="data/ci/sheath_oml",
+            avg_start_step=0,
+        )
     return Config()

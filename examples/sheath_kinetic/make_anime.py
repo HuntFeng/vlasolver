@@ -66,10 +66,12 @@ def sheath_ode(s, yv):
 
 
 def sheath_bc(ya, yb):
-    return np.array([
-        ya[0] - phi_w,  # wall potential
-        yb[0],  # bulk (plasma) potential = 0
-    ])
+    return np.array(
+        [
+            ya[0] - phi_w,  # wall potential
+            yb[0],  # bulk (plasma) potential = 0
+        ]
+    )
 
 
 s_mesh = np.linspace(0.0, L_sheath, 400)

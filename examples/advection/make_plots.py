@@ -4,7 +4,14 @@ from matplotlib.patches import Wedge
 
 import vlasolver as vls
 from config import (
-    CENTER_X, Lx, Ly, RADIUS, archive_dir, is_include_circle, ny, plot_step,
+    CENTER_X,
+    Lx,
+    Ly,
+    RADIUS,
+    archive_dir,
+    is_include_circle,
+    ny,
+    plot_step,
 )
 
 plt.rcParams.update(

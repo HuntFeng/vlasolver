@@ -85,14 +85,14 @@ phi_norm = mcolors.Normalize(vmin=-2.0, vmax=0.0)
 
 
 def draw_contours(snapshot, step):
-    snapshot["ni"].plot(ax=ax[0, 0], cmap="jet",
-                        vmin=ni_norm.vmin, vmax=ni_norm.vmax)
+    snapshot["ni"].plot(ax=ax[0, 0], cmap="jet", vmin=ni_norm.vmin, vmax=ni_norm.vmax)
     if is_include_circle:
         draw_circle(ax[0, 0])
     ax[0, 0].set_title(f"$n_i$ (Step: {step})")
 
-    snapshot["phi"].plot(ax=ax[1, 0], cmap="jet",
-                         vmin=phi_norm.vmin, vmax=phi_norm.vmax)
+    snapshot["phi"].plot(
+        ax=ax[1, 0], cmap="jet", vmin=phi_norm.vmin, vmax=phi_norm.vmax
+    )
     if is_include_circle:
         draw_circle(ax[1, 0])
     ax[1, 0].set_title(f"$e\\phi/k_BT_e$ (Step: {step})")

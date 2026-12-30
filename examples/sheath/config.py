@@ -36,13 +36,17 @@ class Config:
 
     @property
     def electron_grid(self):
-        return (tuple(v * self.v_th_e for v in self.electron_origin),
-                tuple(v * self.v_th_e for v in self.electron_size))
+        return (
+            tuple(v * self.v_th_e for v in self.electron_origin),
+            tuple(v * self.v_th_e for v in self.electron_size),
+        )
 
     @property
     def ion_grid(self):
-        return (tuple(v * self.v_th_i for v in self.ion_origin),
-                tuple(v * self.v_th_i for v in self.ion_size))
+        return (
+            tuple(v * self.v_th_i for v in self.ion_origin),
+            tuple(v * self.v_th_i for v in self.ion_size),
+        )
 
     @property
     def v_th_e(self):
@@ -63,8 +67,17 @@ class Config:
 
 def parse_config():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ci", action="store_true", help="use the small 20-step regression case")
+    parser.add_argument(
+        "--ci", action="store_true", help="use the small 20-step regression case"
+    )
     if parser.parse_args().ci:
-        return Config(nx=8, ny=32, nvx=16, nvy=32, total_steps=20, diag_steps=10,
-                      out_dir="data/ci/sheath")
+        return Config(
+            nx=8,
+            ny=32,
+            nvx=16,
+            nvy=32,
+            total_steps=20,
+            diag_steps=10,
+            out_dir="data/ci/sheath",
+        )
     return Config()

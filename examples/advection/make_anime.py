@@ -5,8 +5,16 @@ from matplotlib.patches import Wedge
 
 import vlasolver as vls
 from config import (
-    CENTER_X, Lx, Ly, RADIUS, animation_dir, is_include_circle, ny,
-    frame_interval, start_step, total_steps,
+    CENTER_X,
+    Lx,
+    Ly,
+    RADIUS,
+    animation_dir,
+    is_include_circle,
+    ny,
+    frame_interval,
+    start_step,
+    total_steps,
 )
 
 plt.rcParams.update(

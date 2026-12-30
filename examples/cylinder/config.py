@@ -18,13 +18,19 @@ class Config:
 
 
 def cylinder(x, y):
-    return (x - CENTER_X)**2 + y**2 - RADIUS**2
+    return (x - CENTER_X) ** 2 + y**2 - RADIUS**2
 
 
 def parse_config():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ci", action="store_true", help="use the small regression case")
+    parser.add_argument(
+        "--ci", action="store_true", help="use the small regression case"
+    )
     if parser.parse_args().ci:
-        return Config(n=(32, 16, 16, 16), total_steps=20, diag_steps=10,
-                      out_dir="data/ci/cylinder")
+        return Config(
+            n=(32, 16, 16, 16),
+            total_steps=20,
+            diag_steps=10,
+            out_dir="data/ci/cylinder",
+        )
     return Config()

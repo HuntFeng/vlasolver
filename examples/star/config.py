@@ -19,15 +19,18 @@ class Config:
 
 
 def star(x, y):
-    radius = np.sqrt((x - CENTER[0])**2 + (y - CENTER[1])**2)
+    radius = np.sqrt((x - CENTER[0]) ** 2 + (y - CENTER[1]) ** 2)
     angle = np.arctan2(y - CENTER[1], x - CENTER[0])
     return radius - (0.15 + 0.04 * np.sin(4 * angle))
 
 
 def parse_config():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ci", action="store_true", help="use the small regression case")
+    parser.add_argument(
+        "--ci", action="store_true", help="use the small regression case"
+    )
     if parser.parse_args().ci:
-        return Config(n=(32, 32, 16, 16), total_steps=4, diag_steps=2,
-                      out_dir="data/ci/star")
+        return Config(
+            n=(32, 32, 16, 16), total_steps=4, diag_steps=2, out_dir="data/ci/star"
+        )
     return Config()

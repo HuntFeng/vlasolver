@@ -43,7 +43,11 @@ class Species:
     def __post_init__(self):
         if not isinstance(self.velocity, VelocityGrid):
             raise TypeError("velocity must be a vlasolver.VelocityGrid")
-        object.__setattr__(self, "boundary_conditions", bc._faces(self.boundary_conditions, bc._PARTICLE))
+        object.__setattr__(
+            self,
+            "boundary_conditions",
+            bc._faces(self.boundary_conditions, bc._PARTICLE),
+        )
 
 
 class Simulation:
@@ -54,8 +58,19 @@ class Simulation:
     independent C-order NumPy arrays. Species indices start at zero.
     """
 
-    def __init__(self, grid, species, electrons="kinetic", *, objects=(),
-                 dt=None, poisson_order=None, tolerance=1e-10, solve_field=None, dielectric=None):
+    def __init__(
+        self,
+        grid,
+        species,
+        electrons="kinetic",
+        *,
+        objects=(),
+        dt=None,
+        poisson_order=None,
+        tolerance=1e-10,
+        solve_field=None,
+        dielectric=None,
+    ):
         models = {
             "kinetic": _core.ElectronModel.Kinetic,
             "boltzmann": _core.ElectronModel.Boltzmann,
@@ -74,21 +89,29 @@ class Simulation:
         self._diagnostics = []
         phase = grid._phase_grid(self.species)
         self.distribution_shape = phase.shape
-        self._sim = _core.Simulation(phase, len(self.species), models[electrons.lower()])
+        self._sim = _core.Simulation(
+            phase, len(self.species), models[electrons.lower()]
+        )
         self._sim.set_surface(np.ones(grid.shape))
         if self.objects:
             self.add(bc.AbsorbingWall())
         for i, s in enumerate(self.species):
-            self._sim.set_species(i, s.name, s.m, s.q, s.T, s.velocity.origin, s.velocity.size)
+            self._sim.set_species(
+                i, s.name, s.m, s.q, s.T, s.velocity.origin, s.velocity.size
+            )
 
         if dt is not None:
             self.dt = dt
         if dielectric is not None:
-            self.set_permittivity(np.ones(grid.shape), np.full(grid.shape, float(dielectric)))
+            self.set_permittivity(
+                np.ones(grid.shape), np.full(grid.shape, float(dielectric))
+            )
         if solve_field or poisson_order is not None:
             if solve_field is False or poisson_order not in (None, 1, 2):
                 raise ValueError("Expected poisson_order 1 or 2 with a field solve")
-            solver = _core.Poisson1stOrder if poisson_order == 1 else _core.Poisson2ndOrder
+            solver = (
+                _core.Poisson1stOrder if poisson_order == 1 else _core.Poisson2ndOrder
+            )
             self.set_poisson_solver(solver(tol=tolerance))
 
     def set_f(self, species, f):
@@ -96,7 +119,9 @@ class Simulation:
             x, y = self.grid.centers()
             vx, vy = self.grid.velocity_centers(self.species[species], ghosts=True)
             values = f(x[..., None, None], y[..., None, None], vx, vy)
-            f = np.ascontiguousarray(np.broadcast_to(values, self.distribution_shape), dtype=float)
+            f = np.ascontiguousarray(
+                np.broadcast_to(values, self.distribution_shape), dtype=float
+            )
         self._sim.set_f(species, f)
 
     def add_diagnostic(self, callback, *, period=None, initial=False, final=False):
@@ -107,9 +132,13 @@ class Simulation:
         """
         if isinstance(callback, Diagnostic):
             if period is not None or initial or final:
-                raise ValueError("Set the period on Diagnostic, which includes initial and final output")
+                raise ValueError(
+                    "Set the period on Diagnostic, which includes initial and final output"
+                )
             if _session_writers is None:
-                raise RuntimeError("Register file diagnostics inside vlasolver.session()")
+                raise RuntimeError(
+                    "Register file diagnostics inside vlasolver.session()"
+                )
             _session_writers.callback(callback.writer.close)
             period = callback.period
             initial = final = True
@@ -166,10 +195,14 @@ class Simulation:
             else:
                 self._sim.advance(end - start)
             at_final = finalize_output and end == stop
-            self._dispatch([
-                cb for cb, period, _, final in self._diagnostics
-                if (period is not None and end % period == 0) or (at_final and final)
-            ])
+            self._dispatch(
+                [
+                    cb
+                    for cb, period, _, final in self._diagnostics
+                    if (period is not None and end % period == 0)
+                    or (at_final and final)
+                ]
+            )
             start = end
         if nsteps and finalize_output:
             for callback, *_ in self._diagnostics:

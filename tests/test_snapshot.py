@@ -25,8 +25,8 @@ def test_series(cases):
         snapshot = run[step]
         mesh = snapshot.mesh
         expected = np.load(folder / f"{step}.npz")
-        assert snapshot.step == step and snapshot.time == pytest.approx(step*.001)
-        assert snapshot.field_time == pytest.approx(max(0, step-.5)*.001)
+        assert snapshot.step == step and snapshot.time == pytest.approx(step * 0.001)
+        assert snapshot.field_time == pytest.approx(max(0, step - 0.5) * 0.001)
         assert snapshot.domain == ((0, 0), (1, 1))
         assert not snapshot.unavailable
         np.testing.assert_array_equal(mesh.keys, expected["keys"])
@@ -46,14 +46,16 @@ def test_series(cases):
         with h5py.File(snapshot.path) as h:
             assert h["VTKHDF/CellData/E"].shape == (len(mesh.keys), 3)
             assert h["VTKHDF/Types"].shape == (len(mesh.keys),)
-            np.testing.assert_array_equal(h["VLASolver/species/0/vx_edges"], sp.velocity.edges[0])
+            np.testing.assert_array_equal(
+                h["VLASolver/species/0/vx_edges"], sp.velocity.edges[0]
+            )
     assert run[-1]["E"].structured.shape == (16, 16, 2)
 
 
 def test_legacy_files(tmp_path):
-    attrs = dict(step=3, time=.2, ngc=2, n=(4, 3, 2, 3), origin=(1, 0), size=(2, 2))
-    phi = np.arange(56.).reshape(8, 7)
-    f = np.arange(56*6*7.).reshape(8, 7, 6, 7)
+    attrs = dict(step=3, time=0.2, ngc=2, n=(4, 3, 2, 3), origin=(1, 0), size=(2, 2))
+    phi = np.arange(56.0).reshape(8, 7)
+    f = np.arange(56 * 6 * 7.0).reshape(8, 7, 6, 7)
     with v.io.HDF5Writer(tmp_path, "old") as writer:
         writer.write(3, dict(phi=phi, fi=f), attrs=attrs)
     s = v.open(tmp_path)[0]
@@ -71,11 +73,11 @@ def test_conservative_conversion(cases, step):
             field = snap[key]
             expected = np.tensordot(mesh.areas, field.values, axes=1)
             result = field.to_uniform(shape)
-            np.testing.assert_allclose(result.mean(axis=(0, 1)), expected, atol=1.e-12)
+            np.testing.assert_allclose(result.mean(axis=(0, 1)), expected, atol=1.0e-12)
             if key == "E":
-                np.testing.assert_allclose(result[..., 0], -2., atol=1.e-8)
+                np.testing.assert_allclose(result[..., 0], -2.0, atol=1.0e-8)
         x, y = mesh.centers.T
-        np.testing.assert_allclose(snap["phi"].values, 2*x+3*y, atol=1.e-8)
+        np.testing.assert_allclose(snap["phi"].values, 2 * x + 3 * y, atol=1.0e-8)
     with pytest.raises(ValueError):
         snap["phi"].to_uniform((0, 3))
 
@@ -96,14 +98,17 @@ def test_native_plots(cases, step):
     outlines = mesh.plot(ax=ax)
     assert artist.axes is ax and outlines.axes is ax
     keep = ~mesh.solid
-    cells = PolyCollection(mesh.vertices[keep], array=phi.values[keep], cmap="coolwarm",
-                           edgecolors="none")
+    cells = PolyCollection(
+        mesh.vertices[keep], array=phi.values[keep], cmap="coolwarm", edgecolors="none"
+    )
     other.add_collection(cells)
     other.autoscale_view()
     other.set_aspect("equal")
     canvas.draw()
     np.testing.assert_array_equal(artist.get_facecolors(), cells.get_facecolors())
-    np.testing.assert_allclose([p.vertices[:4] for p in artist.get_paths()], mesh.vertices[keep])
+    np.testing.assert_allclose(
+        [p.vertices[:4] for p in artist.get_paths()], mesh.vertices[keep]
+    )
     ex = snapshot["E"].plot(ax=other, component="x")
     np.testing.assert_array_equal(ex.get_array(), snapshot["E"].values[:, 0])
     assert "values" not in vars(snapshot.species["ion"].distribution)
@@ -112,8 +117,11 @@ def test_native_plots(cases, step):
 def test_non_aligned_overlap(tmp_path):
     # A half-domain jump at x=1 falls inside the middle output column.
     with v.io.HDF5Writer(tmp_path) as writer:
-        writer.write(0, dict(phi=np.array([1., 5.])),
-                     attrs=dict(step=0, n=(2, 1), ngc=0, origin=(-2., 2.), size=(6., 1.)))
+        writer.write(
+            0,
+            dict(phi=np.array([1.0, 5.0])),
+            attrs=dict(step=0, n=(2, 1), ngc=0, origin=(-2.0, 2.0), size=(6.0, 1.0)),
+        )
     field = v.open(tmp_path)[0]["phi"]
     np.testing.assert_allclose(field.to_uniform((3, 2)), [[1, 1], [3, 3], [5, 5]])
     with pytest.raises(ValueError, match="mask"):

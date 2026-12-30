@@ -45,10 +45,12 @@ x = np.unique(snapshot.mesh.centers[:, 0])
 y = np.unique(snapshot.mesh.centers[:, 1])
 
 # Velocity centers in thermal units, interior bins only.
-velocity_e = vls.VelocityGrid(n=(nvx, nvy), origin=tuple(cfg.electron_origin),
-                              size=tuple(cfg.electron_size))
-velocity_i = vls.VelocityGrid(n=(nvx, nvy), origin=tuple(cfg.ion_origin),
-                              size=tuple(cfg.ion_size))
+velocity_e = vls.VelocityGrid(
+    n=(nvx, nvy), origin=tuple(cfg.electron_origin), size=tuple(cfg.electron_size)
+)
+velocity_i = vls.VelocityGrid(
+    n=(nvx, nvy), origin=tuple(cfg.ion_origin), size=tuple(cfg.ion_size)
+)
 vx_e, vy_e = velocity_e.centers()
 vy_e = vy_e.ravel()
 vx_i, vy_i = velocity_i.centers()
@@ -81,9 +83,7 @@ n_ia = 1.0 / np.sqrt(1 - 2 * phi_a.mean(axis=0))
 # === 1D potential and density ===
 theoretical_potential = phi_w / (2 * Tr)
 wall_potential = phi[cx, 0] / (2 * Tr)
-print(
-    f"theoretical wall potential {theoretical_potential}"
-)
+print(f"theoretical wall potential {theoretical_potential}")
 print(f"simulation wall potential {wall_potential}")
 
 # === Analytical sheath potential ===
@@ -108,10 +108,12 @@ def sheath_ode(s, y):
 
 
 def bc(ya, yb):
-    return np.array([
-        ya[0] - phi_w,  # wall potential
-        yb[0],  # bulk (plasma) potential = 0
-    ])
+    return np.array(
+        [
+            ya[0] - phi_w,  # wall potential
+            yb[0],  # bulk (plasma) potential = 0
+        ]
+    )
 
 
 s_mesh = np.linspace(0.0, L_sheath, 400)
@@ -132,7 +134,7 @@ plt.subplot(1, 2, 1)
 phi_norm = phi.mean(axis=0) / (2 * Tr)
 plt.plot(y, phi_norm, label="$\\phi$")
 plt.plot(y_analytic, phi_analytic, "-", color="red", label="$\\phi$ (analytic)")
-plt.ylim(wall_potential*1.1, 1)
+plt.ylim(wall_potential * 1.1, 1)
 plt.xlim(0, 1)
 plt.legend()
 plt.ylabel("$e\\phi/2k_BT_i$")

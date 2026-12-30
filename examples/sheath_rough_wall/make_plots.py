@@ -56,7 +56,9 @@ fig, ax = plt.subplots()
 levels = np.linspace(0, ne.max(), 15)
 artist = ne_field.plot(ax=ax, cmap="jet", vmin=0, vmax=float(ne.max()))
 fig.colorbar(artist, ax=ax)
-ax.contour(X, Y, ne, levels=levels, vmin=0, vmax=ne.max(), colors="black", linestyles="solid")
+ax.contour(
+    X, Y, ne, levels=levels, vmin=0, vmax=ne.max(), colors="black", linestyles="solid"
+)
 add_spikes(ax)
 ax.set_xlim(0, Lx)
 ax.set_ylim(0, Ly)

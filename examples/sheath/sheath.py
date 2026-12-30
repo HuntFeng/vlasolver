@@ -71,7 +71,9 @@ x /= L
 # electron distribution function
 # phi = y_guess[0]
 plt.figure()
-ve = np.linspace(cfg.electron_origin[1], cfg.electron_origin[1] + cfg.electron_size[1], cfg.nvy)
+ve = np.linspace(
+    cfg.electron_origin[1], cfg.electron_origin[1] + cfg.electron_size[1], cfg.nvy
+)
 X, V = np.meshgrid(x, ve, indexing="ij")
 fe = np.exp(phi[:, None] - V**2 / 2) / np.sqrt(2 * np.pi)
 v_ce = np.sqrt(2 * (phi - phi_w)[:, None] / me)  # cutoff velocity

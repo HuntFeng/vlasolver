@@ -22,8 +22,19 @@ class Diagnostic:
     including ghosts. attrs accepts a mapping or dataclass of extra metadata.
     """
 
-    def __init__(self, fields=None, period=None, *, derived=None, path="./",
-                 prefix="output", async_write=True, format="hdf", attrs=None, include_f=False):
+    def __init__(
+        self,
+        fields=None,
+        period=None,
+        *,
+        derived=None,
+        path="./",
+        prefix="output",
+        async_write=True,
+        format="hdf",
+        attrs=None,
+        include_f=False,
+    ):
         if period is not None:
             _validate_period(period)
         if isinstance(fields, str):
@@ -46,13 +57,26 @@ class Diagnostic:
         if isinstance(self.writer, SnapshotWriter):
             return self._snapshot(sim)
         if self.include_f:
-            raise ValueError("Legacy h5 diagnostics require a uniform grid and explicit fields")
+            raise ValueError(
+                "Legacy h5 diagnostics require a uniform grid and explicit fields"
+            )
         grid = sim.grid
         counts = grid.n + sim.species[0].velocity.n
         nx, ny, nvx, nvy = counts
-        attrs = dict(self.attrs, step=sim.step_index, time=sim.time, dt=sim.dt,
-                     n=counts, nx=nx, ny=ny, nvx=nvx, nvy=nvy, ngc=grid.ngc,
-                     origin=grid.origin, size=grid.size)
+        attrs = dict(
+            self.attrs,
+            step=sim.step_index,
+            time=sim.time,
+            dt=sim.dt,
+            n=counts,
+            nx=nx,
+            ny=ny,
+            nvx=nvx,
+            nvy=nvy,
+            ngc=grid.ngc,
+            origin=grid.origin,
+            size=grid.size,
+        )
         densities = {"n" + s.name: i for i, s in enumerate(sim.species)}
         for short, long in [("ne", "electron"), ("ni", "ion")]:
             if "n" + long in densities:
@@ -77,19 +101,28 @@ class Diagnostic:
         for name, func in self.derived.items():
             field = func(sim)
             if not isinstance(field, np.ndarray) or field.shape != grid.shape:
-                raise ValueError(f"{name} must be a spatial NumPy array including ghost cells")
+                raise ValueError(
+                    f"{name} must be a spatial NumPy array including ghost cells"
+                )
             arrays[name] = field.copy()
 
         # Release each distribution before requesting another native copy.
         first = True
         for name in requested_f[:-1]:
-            self.writer._write_batch(sim.step_index, {name: sim.get_f(distributions[name])},
-                                     attrs=attrs, first=first, last=False)
+            self.writer._write_batch(
+                sim.step_index,
+                {name: sim.get_f(distributions[name])},
+                attrs=attrs,
+                first=first,
+                last=False,
+            )
             first = False
         if requested_f:
             name = requested_f[-1]
             arrays[name] = sim.get_f(distributions[name])
-        self.writer._write_batch(sim.step_index, arrays, attrs=attrs, first=first, last=True)
+        self.writer._write_batch(
+            sim.step_index, arrays, attrs=attrs, first=first, last=True
+        )
 
     def _snapshot(self, sim):
         from .bc import _surface_area
@@ -106,13 +139,25 @@ class Diagnostic:
         names = [sp.name for sp in sim.species]
         if len(set(names)) != len(names):
             raise ValueError("Snapshot species names must be unique")
-        species = [dict(name=s.name, m=s.m, q=s.q, T=s.T, origin=s.velocity.origin,
-                        size=s.velocity.size, n=s.velocity.n) for s in sim.species]
-        densities = {"n"+name: i for i, name in enumerate(names)}
+        species = [
+            dict(
+                name=s.name,
+                m=s.m,
+                q=s.q,
+                T=s.T,
+                origin=s.velocity.origin,
+                size=s.velocity.size,
+                n=s.velocity.n,
+            )
+            for s in sim.species
+        ]
+        densities = {"n" + name: i for i, name in enumerate(names)}
         for short, long in (("ne", "electron"), ("ni", "ion")):
             if long in names:
                 densities.setdefault(short, names.index(long))
-        distributions = {prefix+name: i for i, name in enumerate(names) for prefix in ("f", "f_")}
+        distributions = {
+            prefix + name: i for i, name in enumerate(names) for prefix in ("f", "f_")
+        }
         eta = sim.get_eta()
         solid = active(eta <= 0)
         arrays = dict(solid=solid.astype(np.uint8))
@@ -139,8 +184,18 @@ class Diagnostic:
                     raise ValueError("No recorded surface charge")
                 for dataset, _ in sim._charge.values():
                     arrays[dataset] = active(sim.get_diagnostic(dataset))
-            elif key in ("E", "Ex", "Ey", "phi", "rho", "eta", "eps_p", "eps_m", "surface"):
-                getter = getattr(sim, "get_"+key, None)
+            elif key in (
+                "E",
+                "Ex",
+                "Ey",
+                "phi",
+                "rho",
+                "eta",
+                "eps_p",
+                "eps_m",
+                "surface",
+            ):
+                getter = getattr(sim, "get_" + key, None)
                 if getter is None:
                     raise ValueError(f"Field {key} unavailable on this layout")
                 arrays[key] = active(getter())
@@ -153,10 +208,24 @@ class Diagnostic:
         for i in sorted(wanted):
             values = sim.get_f(i)
             values = values[:, :, g:-g, g:-g]
-            arrays["f_"+names[i]] = active(values)
-        field_time = sim.time - (sim.dt/2 if sim.step_index else 0)
-        attrs = dict(self.attrs, version=1, step=sim.step_index, time=sim.time, dt=sim.dt,
-                     field_time=field_time, origin=grid.origin, size=grid.size, base_n=grid.n,
-                     species=json.dumps(species), electrons=sim.electrons,
-                     density_species=json.dumps({k: names[i] for k, i in densities.items() if k in arrays}))
-        self.writer._write_batch(sim.step_index, arrays, attrs=attrs, first=True, last=True)
+            arrays["f_" + names[i]] = active(values)
+        field_time = sim.time - (sim.dt / 2 if sim.step_index else 0)
+        attrs = dict(
+            self.attrs,
+            version=1,
+            step=sim.step_index,
+            time=sim.time,
+            dt=sim.dt,
+            field_time=field_time,
+            origin=grid.origin,
+            size=grid.size,
+            base_n=grid.n,
+            species=json.dumps(species),
+            electrons=sim.electrons,
+            density_species=json.dumps(
+                {k: names[i] for k, i in densities.items() if k in arrays}
+            ),
+        )
+        self.writer._write_batch(
+            sim.step_index, arrays, attrs=attrs, first=True, last=True
+        )

@@ -194,9 +194,7 @@ def solve_oml(params=None):
     )
 
     if not sol.success:
-        raise RuntimeError(
-            "Cylindrical OML BVP did not converge: " + sol.message
-        )
+        raise RuntimeError("Cylindrical OML BVP did not converge: " + sol.message)
 
     sol.params = params
     sol.phi_d = phi_d
@@ -223,7 +221,14 @@ def write_profile(sol, path, num=4001):
     p = sol.params
     r = np.linspace(p.a, p.rmax, num)
     phi, dphi = sol.sol(r)
-    np.savetxt(path, np.column_stack((r, phi, dphi)), delimiter=",", header="r,phi,dphi_dr", comments="", fmt="%.17g")
+    np.savetxt(
+        path,
+        np.column_stack((r, phi, dphi)),
+        delimiter=",",
+        header="r,phi,dphi_dr",
+        comments="",
+        fmt="%.17g",
+    )
 
 
 def plot_potential(sol, ax=None, show=True, label=None):
@@ -281,7 +286,9 @@ if __name__ == "__main__":
         # charge); the simulation forms its thin layer at the real walls itself.
         init = solve_oml(OMLParameters(**cfg.profile_parameters()))
         write_profile(init, args.write_init)
-        print(f"Wrote {args.write_init}: phi_d = {init.phi_d:.6f}, dphi/dr(a) = {init.sol(params.a)[1]:.6f}")
+        print(
+            f"Wrote {args.write_init}: phi_d = {init.phi_d:.6f}, dphi/dr(a) = {init.sol(params.a)[1]:.6f}"
+        )
         raise SystemExit
 
     sol = solve_oml(params)

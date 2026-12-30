@@ -12,6 +12,7 @@ def _collection(mesh, values, ax, mask_solid, **kwargs):
 
     if ax is None:
         import matplotlib.pyplot as plt
+
         ax = plt.gca()
     keep = slice(None)
     if mask_solid and mesh.solid is not None:
@@ -29,7 +30,7 @@ def native_mesh(mesh, ax=None, *, mask_solid=False, **kwargs):
     """Draw cell outlines at native resolution."""
     kwargs.setdefault("facecolors", "none")
     kwargs.setdefault("edgecolors", "0.3")
-    kwargs.setdefault("linewidths", .35)
+    kwargs.setdefault("linewidths", 0.35)
     return _collection(mesh, None, ax, mask_solid, **kwargs)
 
 

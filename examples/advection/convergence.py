@@ -54,7 +54,7 @@ for i, n in enumerate(n_range):
         order_ni = np.nan
     else:
         order_ni = np.log(errors_ni_0[i - 1] / errors_ni_0[i]) / np.log(2)
-    print(f"{n:5d} " f"{errors_ni_0[i]:14.2e} {order_ni:8.2f}")
+    print(f"{n:5d} {errors_ni_0[i]:14.2e} {order_ni:8.2f}")
 
 print(f"\nConvergence at y=0.25 (norm = {np.inf}):")
 print(f"{'N':>5} {'Err_ni':>14} {'Order':>8}")
@@ -64,7 +64,7 @@ for i, n in enumerate(n_range):
         order_ni = np.nan
     else:
         order_ni = np.log(errors_ni_mid[i - 1] / errors_ni_mid[i]) / np.log(2)
-    print(f"{n:5d} " f"{errors_ni_mid[i]:14.2e} {order_ni:8.2f}")
+    print(f"{n:5d} {errors_ni_mid[i]:14.2e} {order_ni:8.2f}")
 
 plt.figure()
 line_0 = plt.loglog(1 / n_range, errors_ni_0, "o-", label="ni, y=0")

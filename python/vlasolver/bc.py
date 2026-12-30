@@ -24,8 +24,17 @@ def _boundary(spec):
     return _core.BoundaryValue(boundary, value)
 
 
-def Potential(*, x=None, y=None, x_low=None, x_high=None, y_low=None, y_high=None,
-              object_value=None, object_on_y_low=False):
+def Potential(
+    *,
+    x=None,
+    y=None,
+    x_low=None,
+    x_high=None,
+    y_low=None,
+    y_high=None,
+    object_value=None,
+    object_on_y_low=False,
+):
     """Set both faces of an axis or individual faces, defaulting to zero Neumann.
 
     Each specification is a kind or (kind, value) pair. Supported kinds are
@@ -33,6 +42,7 @@ def Potential(*, x=None, y=None, x_low=None, x_high=None, y_low=None, y_high=Non
     the immersed object's potential. Set object_on_y_low to extend that
     potential through the bottom ghost rows inside the object.
     """
+
     def faces(axis, low, high):
         if axis is not None:
             if low is not None or high is not None:
@@ -51,13 +61,14 @@ def Potential(*, x=None, y=None, x_low=None, x_high=None, y_low=None, y_high=Non
 
 @dataclass(frozen=True)
 class Dirichlet:
-    value: object = 0.
+    value: object = 0.0
 
 
 @dataclass(frozen=True)
 class Neumann:
     """d(phi)/dx or d(phi)/dy in potential per length, positive axis on both faces."""
-    gradient: float = 0.
+
+    gradient: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -68,6 +79,7 @@ class Symmetric:
 @dataclass(frozen=True)
 class Periodic:
     """Wrap both faces of one axis."""
+
     def __new__(cls, axis=None):
         # Compatibility with sim.add(bc.Periodic(axis=...)).
         if axis is not None:
@@ -97,12 +109,12 @@ class Reflecting:
 
 @dataclass(frozen=True)
 class UniformCharge:
-    sigma0: float = 0.
+    sigma0: float = 0.0
 
 
 @dataclass(frozen=True)
 class LocalCharge:
-    sigma0: float = 0.
+    sigma0: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -157,7 +169,9 @@ def _faces(specs, allowed):
                     raise ValueError(f"Overlapping specifications for {face}")
                 result[face] = condition
     for axis in ("x", "y"):
-        if isinstance(result.get(axis+"_low"), Periodic) != isinstance(result.get(axis+"_high"), Periodic):
+        if isinstance(result.get(axis + "_low"), Periodic) != isinstance(
+            result.get(axis + "_high"), Periodic
+        ):
             raise ValueError("Periodic faces must be paired")
     default = Neumann() if allowed is _FIELD else Open()
     return {face: result.get(face, default) for face in _FACES}
@@ -178,7 +192,11 @@ def _particles(sim, index, species):
         kinds.append(type(cond).__name__.lower())
         if isinstance(cond, Reflecting):
             axis = k // 2
-            if not np.isclose(species.velocity.origin[axis], -species.velocity.size[axis]/2, atol=0.):
+            if not np.isclose(
+                species.velocity.origin[axis],
+                -species.velocity.size[axis] / 2,
+                atol=0.0,
+            ):
                 raise ValueError("Reflection requires symmetric normal velocities")
         if not isinstance(cond, Injecting):
             profiles.append(None)
@@ -225,7 +243,9 @@ def _objects(sim, x, y):
     names = {p.name for p in sim.species}
     for obj in sim.objects:
         if isinstance(obj.particle_bc, dict) and obj.particle_bc.keys() != names:
-            raise ValueError("Immersed particle conditions must cover exactly the species names")
+            raise ValueError(
+                "Immersed particle conditions must cover exactly the species names"
+            )
         eta = obj.geometry(x, y) if callable(obj.geometry) else obj.geometry
         fields.append(np.broadcast_to(np.asarray(eta, dtype=float), x.shape))
     if np.any(np.sum(np.asarray(fields) <= 0, axis=0) > 1):
@@ -252,8 +272,10 @@ def _objects(sim, x, y):
             mask = owner == index
             minus[mask] = condition.permittivity
             model = condition.surface_charge
-            weights = np.where(mask, area, 0.)
-            sim._dielectric(index, weights, model.sigma0, isinstance(model, UniformCharge))
+            weights = np.where(mask, area, 0.0)
+            sim._dielectric(
+                index, weights, model.sigma0, isinstance(model, UniformCharge)
+            )
             sim._charge[obj] = (f"sigma_{index}", weights)
     sim.set_permittivity(sim.get_eps_p(), minus)
     return owner, eta
@@ -284,7 +306,11 @@ class _PotentialMap:
             for index, obj in enumerate(sim.objects):
                 if isinstance(obj.potential_bc, Dirichlet):
                     # Extend fixed surfaces through y_low, excluding x corners.
-                    mask = (owner == index) & (eta < 0.) & ((labels == -1) | (labels == 2))
+                    mask = (
+                        (owner == index)
+                        & (eta < 0.0)
+                        & ((labels == -1) | (labels == 2))
+                    )
                     labels[mask] = -2
                     self.kinds[mask] = _core.Boundary.dirichlet.value
                     self._profile(obj.potential_bc.value, x, y, mask, slice(None))
@@ -309,11 +335,13 @@ class _PotentialMap:
 
         if callable(value):
             try:
-                signature(value).bind(x, y, 0.)
-            except (TypeError, ValueError):
+                signature(value).bind(x, y, 0.0)
+            except TypeError, ValueError:
                 value = value(x[region], y[region])
             else:
-                self.dynamic.append(lambda time: assign(value(x[region], y[region], time)))
+                self.dynamic.append(
+                    lambda time: assign(value(x[region], y[region], time))
+                )
                 return
         assign(value)
 

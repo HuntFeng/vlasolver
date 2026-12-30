@@ -69,8 +69,14 @@ import vlasolver as vls
 with vls.session():
     grid = vls.Grid(n=(8, 9), ngc=3, origin=(0, 0), size=(1, 1))
     velocity = vls.VelocityGrid(n=(4, 6), lower=(-2, -3), upper=(2, 3))
-    ion = vls.Species("i", m=1, q=1, T=1, velocity=velocity,
-                      boundary_conditions={"x": "periodic", "y": "periodic"})
+    ion = vls.Species(
+        "i",
+        m=1,
+        q=1,
+        T=1,
+        velocity=velocity,
+        boundary_conditions={"x": "periodic", "y": "periodic"},
+    )
     sim = vls.Simulation(grid, [ion])
     sim.dt = 0.001
     sim.set_surface(np.ones(grid.shape))
@@ -114,22 +120,35 @@ one of its faces cannot appear together.
 ```python
 from vlasolver import bc
 
-grid = vls.Grid(n=(32, 64), lower=(0., 0.),
-                upper=(1., 2.), boundary_conditions={
-                    "x": "periodic", "y_low": "neumann",
-                    "y_high": bc.Dirichlet(lambda x, y, t: -2*np.sin(t)),
-                })
-ion = vls.Species("i", 1., 1., 1., vls.VelocityGrid(n=(16, 16), origin=(-4., -4.), size=(8., 8.)), boundary_conditions={
-    "x": "periodic", "y_low": "absorbing",
-    "y_high": bc.Injecting(lambda x, y, vx, vy: np.exp(-vx**2 - vy**2)),
-})
+grid = vls.Grid(
+    n=(32, 64),
+    lower=(0.0, 0.0),
+    upper=(1.0, 2.0),
+    boundary_conditions={
+        "x": "periodic",
+        "y_low": "neumann",
+        "y_high": bc.Dirichlet(lambda x, y, t: -2 * np.sin(t)),
+    },
+)
+ion = vls.Species(
+    "i",
+    1.0,
+    1.0,
+    1.0,
+    vls.VelocityGrid(n=(16, 16), origin=(-4.0, -4.0), size=(8.0, 8.0)),
+    boundary_conditions={
+        "x": "periodic",
+        "y_low": "absorbing",
+        "y_high": bc.Injecting(lambda x, y, vx, vy: np.exp(-(vx**2) - vy**2)),
+    },
+)
 wall = vls.ImmersedObject(
     geometry=lambda x, y: y - 0.25,
-    potential_bc=bc.Dielectric(permittivity=4., surface_charge=bc.LocalCharge(0.)),
+    potential_bc=bc.Dielectric(permittivity=4.0, surface_charge=bc.LocalCharge(0.0)),
     particle_bc=bc.Absorbing(),
 )
 sim = vls.Simulation(grid, [ion], objects=[wall])
-sim.set_poisson_solver(vls.Poisson1stOrder(omega=1.))
+sim.set_poisson_solver(vls.Poisson1stOrder(omega=1.0))
 sim.add_diagnostic(vls.Diagnostic(fields=["phi", "ni", "sigma"], period=10))
 sim.initialize()
 sigma = sim.get_surface_charge(wall)
@@ -175,10 +194,10 @@ and shape `grid.shape`. Each setter copies its inputs. The new names
 
 ```python
 x, y = grid.centers()
-surface = (x - 0.5)**2 + (y - 0.5)**2 - 0.1**2
+surface = (x - 0.5) ** 2 + (y - 0.5) ** 2 - 0.1**2
 sim.set_surface(surface)
-sim.set_potential(np.where(surface <= 0, -5., 0.))
-sim.set_permittivity(plus=np.ones_like(surface), minus=np.full_like(surface, 1000.))
+sim.set_potential(np.where(surface <= 0, -5.0, 0.0))
+sim.set_permittivity(plus=np.ones_like(surface), minus=np.full_like(surface, 1000.0))
 ```
 
 `grid.center(i, j)` uses full array indices. `grid.centers()` returns a column
@@ -193,10 +212,15 @@ Register a `Diagnostic` before initialization. For example, a species named
 `i` has density `ni` and distribution `fi`.
 
 ```python
-sim.add_diagnostic(vls.Diagnostic(
-    fields=["ni", "phi"], period=100, path="data", prefix="fields",
-    derived={"magnitude": lambda state: np.hypot(state.get_Ex(), state.get_Ey())},
-))
+sim.add_diagnostic(
+    vls.Diagnostic(
+        fields=["ni", "phi"],
+        period=100,
+        path="data",
+        prefix="fields",
+        derived={"magnitude": lambda state: np.hypot(state.get_Ex(), state.get_Ey())},
+    )
+)
 sim.initialize()
 sim.run(350)
 ```

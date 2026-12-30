@@ -65,10 +65,7 @@ for i, n in enumerate(n_range):
         ),
         np.inf,
     )
-    print(
-        f"n={n}, Max error: {errors_u[i]:.3e}, "
-        f"Max grad error: {errors_du[i]:.3e}"
-    )
+    print(f"n={n}, Max error: {errors_u[i]:.3e}, Max grad error: {errors_du[i]:.3e}")
 
 print(f"Convergence (norm = {np.inf}):")
 print(f"{'N':>5} {'Err_u':>14} {'Order':>8} {'Err_du':>14} {'Order':>8}")

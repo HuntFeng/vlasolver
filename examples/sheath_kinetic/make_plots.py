@@ -1,11 +1,11 @@
 from dataclasses import asdict
 from pathlib import Path
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_bvp
 
+import vlasolver as vls
 from config import parse_config
 
 plt.rcParams.update(
@@ -22,19 +22,18 @@ plt.rcParams.update(
 
 cfg = parse_config()
 path = Path(cfg.out_dir) / f"output_{cfg.total_steps:06d}.h5"
-with h5py.File(path, "r") as f:
-    for key, expected in asdict(cfg).items():
-        actual = f.attrs.get(key)
-        if actual != expected:
-            raise ValueError(f"{path}: expected {key}={expected!r}, found {actual!r}")
-    shape = (cfg.nx + 2 * cfg.ngc, cfg.ny + 2 * cfg.ngc)
-    phi = f["VTKHDF/CellData/phi"][:].reshape(shape)
+snapshot = vls.open(path)[0]
+for key, expected in asdict(cfg).items():
+    actual = snapshot.metadata.get(key)
+    if actual is None or not np.array_equal(actual, expected):
+        raise ValueError(f"{path}: expected {key}={expected!r}, found {actual!r}")
+phi = snapshot["phi"].structured
 
-# Cell centers in units of the domain length, including ghosts.
-y = (np.arange(shape[1]) - cfg.ngc + 0.5) / cfg.ny
+# Cell centers in units of the domain length (interior cells).
+y = np.unique(snapshot.mesh.centers[:, 1]) / cfg.Ly
 Tr = cfg.Ti / cfg.Te
 theoretical_potential = cfg.phi_w / (2 * Tr)
-wall_potential = phi[cfg.ngc + cfg.nx // 2, cfg.ngc] / (2 * Tr)
+wall_potential = phi[cfg.nx // 2, 0] / (2 * Tr)
 print(f"theoretical wall potential {theoretical_potential}")
 print(f"simulation wall potential {wall_potential}")
 

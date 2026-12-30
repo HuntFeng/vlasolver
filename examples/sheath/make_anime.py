@@ -1,11 +1,11 @@
 import os
 
-import h5py
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_bvp
 
+import vlasolver as vls
 from config import parse_config
 
 plt.rcParams.update(
@@ -21,40 +21,28 @@ plt.rcParams.update(
 )
 
 cfg = parse_config()
-nx, ny = cfg.nx, cfg.ny
-G = cfg.ngc
+ny = cfg.ny
 total_steps = cfg.total_steps
 frame_interval = cfg.diag_steps
 start_step = 0
 Tr = cfg.Ti / cfg.Te
-is_include_ghost = False
 file_path = os.path.dirname(os.path.realpath(__file__))
 
 
 def load_data(step):
     """Load data for a given step"""
     try:
-        with h5py.File(
-            f"{cfg.out_dir}/output_{step:06d}.h5",
-            "r",
-        ) as f:
-            ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
-            ne = f["VTKHDF/CellData/ne"][:].reshape(nx + 2 * G, ny + 2 * G)
-            phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
-
-        if not is_include_ghost:
-            ni = ni[G:-G, G:-G]
-            ne = ne[G:-G, G:-G]
-            phi = phi[G:-G, G:-G] / (2 * Tr)
-
-        return ni, ne, phi
+        snapshot = vls.open(f"{cfg.out_dir}/output_{step:06d}.h5")[0]
     except FileNotFoundError:
         return None, None, None
+    ni = snapshot["ni"].structured
+    ne = snapshot["ne"].structured
+    phi = snapshot["phi"].structured / (2 * Tr)
+    return ni, ne, phi
 
 
 height = cfg.Ly
-pad = G if is_include_ghost else 0
-y = (np.arange(-pad, ny + pad) + 0.5) * height / ny
+y = (np.arange(ny) + 0.5) * height / ny
 
 # === Analytical sheath potential ===
 # Collisionless Bohm sheath solved as a boundary-value problem in normalized
@@ -124,8 +112,6 @@ if ni_init is not None and ne_init is not None and phi_init is not None:
     ax1.set_xlim(y.min(), y.max())
     ax1.set_ylim(-18.0, 1.0)
 
-    ne_slice_init = ne_init[ne_init.shape[0] // 2, :]
-    ni_slice_init = ni_init[ni_init.shape[0] // 2, :]
     ax2.set_xlim(y.min(), y.max())
     ax2.set_ylim(0.0, 1.2)
 

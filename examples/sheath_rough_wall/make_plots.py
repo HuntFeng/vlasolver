@@ -1,10 +1,10 @@
 import os
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Wedge
 
+import vlasolver as vls
 from config import parse_config
 
 plt.rcParams.update(
@@ -20,111 +20,75 @@ plt.rcParams.update(
 )
 
 cfg = parse_config()
-nx, ny = cfg.nx, cfg.ny
-G = cfg.ngc
 step = cfg.total_steps
 Tr = cfg.Ti / cfg.Te
-x_min, y_min = 0, 0
 Lx, Ly = 1.0, 1.0  # normalized coordinates
 
 file_path = os.path.dirname(os.path.realpath(__file__))
-with h5py.File(
-    f"{cfg.out_dir}/output_{step:06d}.h5",
-    "r",
-) as f:
-    ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
-    ne = f["VTKHDF/CellData/ne"][:].reshape(nx + 2 * G, ny + 2 * G)
-    phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G) / (2 * Tr)
-
-dx, dy = Lx / nx, Ly / ny
-x = np.arange(x_min - G * dx + dx / 2, x_min + Lx + G * dx, dx)
-y = np.arange(y_min - G * dy + dy / 2, y_min + Ly + G * dy, dy)
+snapshot = vls.open(f"{cfg.out_dir}/output_{step:06d}.h5")[0]
+ni_field = snapshot["ni"]
+ne_field = snapshot["ne"]
+ne = ne_field.structured
+ni = ni_field.structured
+phi = snapshot["phi"].structured / (2 * Tr)
+x = np.unique(snapshot.mesh.centers[:, 0])
+y = np.unique(snapshot.mesh.centers[:, 1])
 X, Y = np.meshgrid(x, y, indexing="ij")
-plt.figure()
+
+
+def add_spikes(ax):
+    for xc in cfg.spike_centers:
+        ax.add_patch(
+            Wedge(
+                center=(xc, 0),
+                r=cfg.spike_radius,
+                theta1=0,
+                theta2=180,
+                facecolor="white",
+                edgecolor="k",
+                linewidth=2,
+                zorder=10,  # ensure the wedge is on top of the contour
+            )
+        )
+
+
+fig, ax = plt.subplots()
 levels = np.linspace(0, ne.max(), 15)
-plt.contourf(
-    X,
-    Y,
-    ne,
-    cmap="jet",
-    levels=levels,
-    vmin=0,
-    vmax=ne.max(),
-)
-plt.colorbar()
-plt.contour(X, Y, ne, levels=levels, vmin=0, vmax=ne.max(), colors="black", linestyles="solid")
-for xc in cfg.spike_centers:
-    circle = Wedge(
-        center=(xc, 0),
-        r=cfg.spike_radius,
-        theta1=0,
-        theta2=180,
-        facecolor="white",
-        edgecolor="k",
-        linewidth=2,
-        zorder=10,  # ensure the wedge is on top of the contour
-    )
-    plt.gca().add_patch(circle)
-plt.xlim(0, Lx)
-plt.ylim(0, Ly)
-plt.xlabel("$x$")
-plt.ylabel("$y$")
-plt.title("$n_e$")
-plt.savefig(f"{file_path}/number_density_electron.png")
+artist = ne_field.plot(ax=ax, cmap="jet", vmin=0, vmax=float(ne.max()))
+fig.colorbar(artist, ax=ax)
+ax.contour(X, Y, ne, levels=levels, vmin=0, vmax=ne.max(), colors="black", linestyles="solid")
+add_spikes(ax)
+ax.set_xlim(0, Lx)
+ax.set_ylim(0, Ly)
+ax.set_xlabel("$x$")
+ax.set_ylabel("$y$")
+ax.set_title("$n_e$")
+fig.savefig(f"{file_path}/number_density_electron.png")
 
-plt.figure()
+fig, ax = plt.subplots()
 rho = ni - ne
-plt.contourf(
-    X,
-    Y,
-    rho,
-    cmap="jet",
-    levels=15,
-    vmin=0,
-)
-plt.colorbar()
-plt.contour(X, Y, rho, levels=15, colors="black", linestyles="solid")
-for xc in cfg.spike_centers:
-    circle = Wedge(
-        center=(xc, 0),
-        r=cfg.spike_radius,
-        theta1=0,
-        theta2=180,
-        facecolor="white",
-        edgecolor="k",
-        linewidth=2,
-        zorder=10,  # ensure the wedge is on top of the contour
-    )
-    plt.gca().add_patch(circle)
-plt.xlabel("$x$")
-plt.ylabel("$y$")
-plt.title("$\\rho$")
-plt.xlim(0, Lx)
-plt.ylim(0, Ly)
-plt.savefig(f"{file_path}/charge_density.png")
+artist = ax.contourf(X, Y, rho, cmap="jet", levels=15, vmin=0)
+fig.colorbar(artist, ax=ax)
+ax.contour(X, Y, rho, levels=15, colors="black", linestyles="solid")
+add_spikes(ax)
+ax.set_xlabel("$x$")
+ax.set_ylabel("$y$")
+ax.set_title("$\\rho$")
+ax.set_xlim(0, Lx)
+ax.set_ylim(0, Ly)
+fig.savefig(f"{file_path}/charge_density.png")
 
-plt.figure()
+fig, ax = plt.subplots()
 levels = np.linspace(np.min(phi), np.max(phi), 15)
-plt.contourf(X, Y, phi, levels=levels, cmap="jet")
-plt.colorbar()
-plt.contour(X, Y, phi, levels=levels, colors="black", linestyles="solid")
-for xc in cfg.spike_centers:
-    circle = Wedge(
-        center=(xc, 0),
-        r=cfg.spike_radius,
-        theta1=0,
-        theta2=180,
-        facecolor="white",
-        edgecolor="k",
-        linewidth=2,
-        zorder=10,  # ensure the wedge is on top of the contour
-    )
-    plt.gca().add_patch(circle)
-plt.xlim(0, Lx)
-plt.ylim(0, Ly)
-plt.xlabel("$x$")
-plt.ylabel("$y$")
-plt.title("$e\\phi/2k_BT_i$")
-plt.savefig(f"{file_path}/potential.png")
+artist = ax.contourf(X, Y, phi, levels=levels, cmap="jet")
+fig.colorbar(artist, ax=ax)
+ax.contour(X, Y, phi, levels=levels, colors="black", linestyles="solid")
+add_spikes(ax)
+ax.set_xlim(0, Lx)
+ax.set_ylim(0, Ly)
+ax.set_xlabel("$x$")
+ax.set_ylabel("$y$")
+ax.set_title("$e\\phi/2k_BT_i$")
+fig.savefig(f"{file_path}/potential.png")
 
 plt.show()

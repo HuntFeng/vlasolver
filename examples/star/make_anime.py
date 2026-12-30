@@ -1,6 +1,5 @@
 import os
 
-import h5py
 import matplotlib.animation as animation
 import matplotlib.cm as cm
 import matplotlib.colors as mcolors
@@ -8,6 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from tqdm import tqdm
 
+import vlasolver as vls
 from config import parse_config, star as surface
 
 plt.rcParams.update(
@@ -23,8 +23,6 @@ plt.rcParams.update(
 )
 
 cfg = parse_config()
-nx, ny = cfg.n[:2]
-G = cfg.ngc
 total_steps = cfg.total_steps
 frame_interval = cfg.diag_steps
 start_step = 0
@@ -33,23 +31,21 @@ is_include_star = True
 
 file_path = os.path.dirname(os.path.realpath(__file__))
 
-# Create coordinate arrays
-dx, dy = Lx / nx, Ly / ny
-x = np.arange(dx / 2 - G * dx, Lx + G * dx, dx)
-y = np.arange(dy / 2 - G * dy, Ly + G * dy, dy)
-X, Y = np.meshgrid(x, y, indexing="ij")
 
-
-def load_data(step):
+def load_snapshot(step):
     try:
-        with h5py.File(f"{cfg.out_dir}/output_{step:06d}.h5", "r") as f:
-            ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
-            phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
-            Ex = f["VTKHDF/CellData/Ex"][:].reshape(nx + 2 * G, ny + 2 * G)
-            Ey = f["VTKHDF/CellData/Ey"][:].reshape(nx + 2 * G, ny + 2 * G)
-        return ni, phi, Ex, Ey
+        return vls.open(f"{cfg.out_dir}/output_{step:06d}.h5")[0]
     except FileNotFoundError:
-        return None, None, None
+        return None
+
+
+first = load_snapshot(start_step)
+if first is None:
+    raise FileNotFoundError(f"No data found at step {start_step}")
+
+x = np.unique(first.mesh.centers[:, 0])
+y = np.unique(first.mesh.centers[:, 1])
+X, Y = np.meshgrid(x, y, indexing="ij")
 
 
 def draw_star(ax):
@@ -61,89 +57,48 @@ def draw_star(ax):
 fig, ax = plt.subplots(2, 2, figsize=(10, 10))
 
 # Preload first frame to create colorbars once
-ni0, phi0, Ex0, Ey0 = load_data(start_step)
-if ni0 is None:
-    raise FileNotFoundError(f"No data found at step {start_step}")
-
+phi0 = first["phi"].structured
 ni_norm = mcolors.Normalize(vmin=0, vmax=0.8)
 phi_norm = mcolors.Normalize(vmin=phi0.min(), vmax=phi0.max())
 Ex_norm = mcolors.Normalize(vmin=-200, vmax=400)
 Ey_norm = mcolors.Normalize(vmin=-200, vmax=400)
+norms = (ni_norm, phi_norm, Ex_norm, Ey_norm)
+keys = ("ni", "phi", "Ex", "Ey")
+titles = ("$n_i$", "$e\\phi/2k_BT_i$", "$E_x$", "$E_y$")
 
-ax[0, 0].contourf(X, Y, ni0, cmap="jet", levels=50, norm=ni_norm)
-cb1 = fig.colorbar(cm.ScalarMappable(norm=ni_norm, cmap="jet"), ax=ax[0, 0])
-if is_include_star:
-    draw_star(ax[0, 0])
-ax[0, 0].set_xlim(0, Lx)
-ax[0, 0].set_ylim(0, Ly)
-ax[0, 0].set_xlabel("$x/L_x$")
-ax[0, 0].set_ylabel("$y/L_x$")
-ax[0, 0].set_aspect("equal")
 
-c2 = ax[0, 1].contourf(X, Y, phi0, cmap="jet", levels=50, norm=phi_norm)
-cb2 = fig.colorbar(cm.ScalarMappable(norm=phi_norm, cmap="jet"), ax=ax[0, 1])
-if is_include_star:
-    draw_star(ax[0, 1])
-ax[0, 1].set_xlim(0, Lx)
-ax[0, 1].set_ylim(0, Ly)
-ax[0, 1].set_xlabel("$x/L_x$")
-ax[0, 1].set_ylabel("$y/L_x$")
-ax[0, 1].set_aspect("equal")
+def draw_field(panel, field, norm, title):
+    field.plot(ax=panel, cmap="jet", vmin=norm.vmin, vmax=norm.vmax)
+    if is_include_star:
+        draw_star(panel)
+    panel.set_title(title)
 
-c3 = ax[1, 0].contourf(X, Y, Ex0, cmap="jet", levels=50, norm=Ex_norm)
-cb3 = fig.colorbar(cm.ScalarMappable(norm=Ex_norm, cmap="jet"), ax=ax[1, 0])
-if is_include_star:
-    draw_star(ax[1, 0])
-ax[1, 0].set_xlim(0, Lx)
-ax[1, 0].set_ylim(0, Ly)
-ax[1, 0].set_xlabel("$x/L_x$")
-ax[1, 0].set_ylabel("$y/L_x$")
-ax[1, 0].set_aspect("equal")
 
-c4 = ax[1, 1].contourf(X, Y, Ey0, cmap="jet", levels=50, norm=Ex_norm)
-cb4 = fig.colorbar(cm.ScalarMappable(norm=Ey_norm, cmap="jet"), ax=ax[1, 1])
-if is_include_star:
-    draw_star(ax[1, 1])
-ax[1, 1].set_xlim(0, Lx) 
-ax[1, 1].set_ylim(0, Ly)
-ax[1, 1].set_xlabel("$x/L_x$")
-ax[1, 1].set_ylabel("$y/L_x$")
-ax[1, 1].set_aspect("equal")
+for panel, key, norm, title in zip(ax.flatten(), keys, norms, titles):
+    panel.set_xlim(0, Lx)
+    panel.set_ylim(0, Ly)
+    panel.set_xlabel("$x/L_x$")
+    panel.set_ylabel("$y/L_x$")
+    panel.set_aspect("equal")
+    fig.colorbar(cm.ScalarMappable(norm=norm, cmap="jet"), ax=panel)
+    draw_field(panel, first[key], norm, title)
 
 fig.tight_layout()
 
 
 def animate(frame):
     current_step = start_step + frame * frame_interval
-    ni, phi, Ex, Ey = load_data(current_step)
-
-    if ni is None:
-        return []
+    snapshot = load_snapshot(current_step)
+    if snapshot is None:
+        return ()
 
     # Remove old collections from data axes only (colorbar axes are untouched)
     for _ax in ax.flatten():
         for coll in list(_ax.collections):
             coll.remove()
 
-    ax[0, 0].contourf(X, Y, ni, cmap="jet", levels=50, norm=ni_norm)
-    if is_include_star:
-        draw_star(ax[0, 0])
-    ax[0, 0].set_title(f"$n_i$ (Step: {current_step})")
-
-    ax[0, 1].contourf(X, Y, phi, cmap="jet", levels=50, norm=phi_norm)
-    if is_include_star:
-        draw_star(ax[0, 1])
-    ax[0, 1].set_title(f"$e\\phi/2k_BT_i$ (Step: {current_step})")
-
-    ax[1, 0].contourf(X, Y, Ex, cmap="jet", levels=50, norm=Ex_norm)
-    if is_include_star:
-        draw_star(ax[1, 0])
-    ax[1, 0].set_title(f"$E_x$ (Step: {current_step})")
-
-    ax[1, 1].contourf(X, Y, Ey, cmap="jet", levels=50, norm=Ey_norm)
-    if is_include_star:
-        draw_star(ax[1, 1])
-    ax[1, 1].set_title(f"$E_y$ (Step: {current_step})")
+    for panel, key, norm, title in zip(ax.flatten(), keys, norms, titles):
+        draw_field(panel, snapshot[key], norm, f"{title} (Step: {current_step})")
 
     return ()
 

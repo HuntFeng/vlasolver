@@ -1,10 +1,10 @@
 import os
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_bvp
 
+import vlasolver as vls
 from config import parse_config
 
 plt.rcParams.update(
@@ -20,60 +20,42 @@ plt.rcParams.update(
 )
 
 cfg = parse_config()
-nx, ny = cfg.nx, cfg.ny
-G = cfg.ngc
+ny = cfg.ny
 step = cfg.total_steps
 Tr = cfg.Ti / cfg.Te
-x_min, y_min = 0, 0
 Lx, Ly = 1.0, 1.0  # normalized coordinates
 nvx, nvy = cfg.nvx, cfg.nvy
-vx_min_e, vy_min_e = cfg.electron_origin
-Lvx_e, Lvy_e = cfg.electron_size
-vx_min_i, vy_min_i = cfg.ion_origin
-Lvx_i, Lvy_i = cfg.ion_size
 mr = cfg.mi / cfg.me
 vr = cfg.v_th_i / cfg.v_th_e
 u0 = cfg.u0
 phi_w = cfg.phi_w
 
 file_path = os.path.dirname(os.path.realpath(__file__))
-with h5py.File(
-    f"{cfg.out_dir}/output_{step:06d}.h5",
-    "r",
-) as f:
-    ni = f["VTKHDF/CellData/ni"][:].reshape(nx + 2 * G, ny + 2 * G)
-    ne = f["VTKHDF/CellData/ne"][:].reshape(nx + 2 * G, ny + 2 * G)
-    phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
-    fi = f["VTKHDF/CellData/fi"][:].reshape(
-        nx + 2 * G, ny + 2 * G, nvx + 2 * G, nvy + 2 * G
-    )
-    fe = f["VTKHDF/CellData/fe"][:].reshape(
-        nx + 2 * G, ny + 2 * G, nvx + 2 * G, nvy + 2 * G
-    )
+snapshot = vls.open(f"{cfg.out_dir}/output_{step:06d}.h5")[0]
+ni_field = snapshot["ni"]
+ne_field = snapshot["ne"]
+phi_field = snapshot["phi"]
+ni = ni_field.structured
+ne = ne_field.structured
+phi = phi_field.structured
+fi = snapshot["fi"].structured
+fe = snapshot["fe"].structured
 
-# Always include ghost cells
-dx, dy = Lx / nx, Ly / ny
-x = np.arange(x_min - G * dx + dx / 2, x_min + Lx + G * dx, dx)
-y = np.arange(y_min - G * dy + dy / 2, y_min + Ly + G * dy, dy)
-dvx_e, dvy_e = Lvx_e / nvx, Lvy_e / nvy
-vx_e = np.arange(
-    vx_min_e - G * dvx_e + dvx_e / 2, vx_min_e + Lvx_e + G * dvx_e, dvx_e
-)
-vy_e = np.arange(
-    vy_min_e - G * dvy_e + dvy_e / 2, vy_min_e + Lvy_e + G * dvy_e, dvy_e
-)
-dvx_i, dvy_i = Lvx_i / nvx, Lvy_i / nvy
-vx_i = np.arange(
-    vx_min_i - G * dvx_i + dvx_i / 2, vx_min_i + Lvx_i + G * dvx_i, dvx_i
-)
-vy_i = np.arange(
-    vy_min_i - G * dvy_i + dvy_i / 2, vy_min_i + Lvy_i + G * dvy_i, dvy_i
-)
+x = np.unique(snapshot.mesh.centers[:, 0])
+y = np.unique(snapshot.mesh.centers[:, 1])
+
+# Velocity centers in thermal units, interior bins only.
+velocity_e = vls.VelocityGrid(n=(nvx, nvy), origin=tuple(cfg.electron_origin),
+                              size=tuple(cfg.electron_size))
+velocity_i = vls.VelocityGrid(n=(nvx, nvy), origin=tuple(cfg.ion_origin),
+                              size=tuple(cfg.ion_size))
+vx_e, vy_e = velocity_e.centers()
+vy_e = vy_e.ravel()
+vx_i, vy_i = velocity_i.centers()
+vy_i = vy_i.ravel() * vr
 
 n_ea = np.zeros(ne.shape[1])
 n_ia = np.zeros(ne.shape[1])
-dvy_i = dvy_i * vr
-vy_i = vy_i * vr
 f_ea = np.zeros((fi.shape[1], fi.shape[3]))
 f_ia = np.zeros((fi.shape[1], fi.shape[3]))
 phi_a = phi.copy()
@@ -98,7 +80,7 @@ n_ia = 1.0 / np.sqrt(1 - 2 * phi_a.mean(axis=0))
 
 # === 1D potential and density ===
 theoretical_potential = phi_w / (2 * Tr)
-wall_potential = phi[cx, G] / (2 * Tr)
+wall_potential = phi[cx, 0] / (2 * Tr)
 print(
     f"theoretical wall potential {theoretical_potential}"
 )
@@ -158,8 +140,8 @@ plt.xlabel("$y/L_y$")
 plt.subplot(1, 2, 2)
 plt.plot(y, ne.mean(axis=0), label="$n_e$")
 plt.plot(y, ni.mean(axis=0), label="$n_i$")
-plt.plot(y[G:-G:3], n_ea[G:-G:3], "o", alpha=0.5, label="$n_{ea}$")
-plt.plot(y[G:-G:3], n_ia[G:-G:3], "^", alpha=0.5, label="$n_{ia}$")
+plt.plot(y[::3], n_ea[::3], "o", alpha=0.5, label="$n_{ea}$")
+plt.plot(y[::3], n_ia[::3], "^", alpha=0.5, label="$n_{ia}$")
 plt.xlim(0, 1)
 plt.legend()
 plt.xlabel("$y/L_y$")
@@ -173,7 +155,7 @@ VY_e, Y = np.meshgrid(vy_e, y)
 plt.contourf(
     Y,
     VY_e,
-    fe.sum(axis=2)[fe.shape[0] // 2, :, :] * dvx_e,
+    fe.sum(axis=2)[fe.shape[0] // 2, :, :] * velocity_e.widths[0],
     cmap="jet",
     levels=50,
     vmin=0,
@@ -183,7 +165,7 @@ plt.ylabel("$v_y/v_{th,e}$")
 plt.xlabel("$y/L_y$")
 plt.title("$f_e$")
 plt.xlim(0, Ly)
-plt.ylim(vy_min_e, vy_min_e + Lvy_e)
+plt.ylim(cfg.electron_origin[1], cfg.electron_origin[1] + cfg.electron_size[1])
 
 plt.subplot(2, 2, 3)
 plt.contourf(
@@ -199,10 +181,10 @@ plt.ylabel("$v_y/v_{th,e}$")
 plt.xlabel("$y/L_y$")
 plt.title("$f_{ea}$")
 plt.xlim(0, Ly)
-plt.ylim(vy_min_e, vy_min_e + Lvy_e)
+plt.ylim(cfg.electron_origin[1], cfg.electron_origin[1] + cfg.electron_size[1])
 
 plt.subplot(2, 2, 2)
-VY_i, Y = np.meshgrid(vy_i / vr, y)
+VY_i, Y = np.meshgrid(vy_i, y)
 plt.contourf(
     Y,
     VY_i,
@@ -211,7 +193,7 @@ plt.contourf(
     levels=50,
     vmin=0,
 )
-plt.ylim(vy_min_i, vy_min_i + Lvy_i)
+plt.ylim(cfg.ion_origin[1] * vr, (cfg.ion_origin[1] + cfg.ion_size[1]) * vr)
 plt.xlabel("$y/L_y$")
 plt.ylabel("$v_y/v_{th,i}$")
 plt.title("$f_i$")
@@ -226,7 +208,7 @@ plt.contourf(
     levels=50,
     vmin=0,
 )
-plt.ylim(vy_min_i, vy_min_i + Lvy_i)
+plt.ylim(cfg.ion_origin[1] * vr, (cfg.ion_origin[1] + cfg.ion_size[1]) * vr)
 plt.xlabel("$y/L_y$")
 plt.ylabel("$v_y/v_{th,i}$")
 plt.title("$f_{ia}$")
@@ -238,16 +220,9 @@ plt.savefig(f"{file_path}/distribution.png")
 X, Y = np.meshgrid(x, y, indexing="ij")
 
 plt.figure()
-plt.contourf(
-    X,
-    Y,
-    ne,
-    cmap="jet",
-    levels=20,
-    vmin=0,
-)
-plt.colorbar()
-plt.contour(X, Y, ne, levels=20, colors="black", linestyles="solid")
+artist = ne_field.plot(ax=plt.gca(), cmap="jet", vmin=0, vmax=float(ne.max()))
+plt.colorbar(artist)
+plt.gca().contour(X, Y, ne, levels=20, colors="black", linestyles="solid")
 plt.xlim(0, Lx)
 plt.ylim(0, Ly)
 plt.xlabel("$x$")
@@ -256,16 +231,9 @@ plt.title("$n_e$")
 plt.savefig(f"{file_path}/number_density_electron.png")
 
 plt.figure()
-plt.contourf(
-    X,
-    Y,
-    ni,
-    cmap="jet",
-    levels=20,
-    vmin=0,
-)
-plt.colorbar()
-plt.contour(X, Y, ni, levels=20, colors="black", linestyles="solid")
+artist = ni_field.plot(ax=plt.gca(), cmap="jet", vmin=0, vmax=float(ni.max()))
+plt.colorbar(artist)
+plt.gca().contour(X, Y, ni, levels=20, colors="black", linestyles="solid")
 plt.xlim(0, Lx)
 plt.ylim(0, Ly)
 plt.xlabel("$x$")

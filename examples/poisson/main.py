@@ -31,5 +31,6 @@ if __name__ == "__main__":
         for n in resolutions:
             phi, field = solve(n)
             with HDF5Writer(out_dir, prefix=f"poisson_{n}", async_write=False) as writer:
-                writer.write(0, {"phi": phi, "Ex": field[..., 0], "Ey": field[..., 1]})
+                writer.write(0, {"phi": phi, "Ex": field[..., 0], "Ey": field[..., 1]},
+                             attrs=dict(step=0, n=(n, n, 1, 1), ngc=G, origin=ORIGIN, size=SIZE))
             print(f"Wrote {out_dir}/poisson_{n}_000000.h5")

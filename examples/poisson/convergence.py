@@ -1,10 +1,10 @@
-import h5py
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm
 import numpy as np
 from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
-from matplotlib.ticker import LogLocator, LogFormatter
+from matplotlib.ticker import LogLocator
 
+import vlasolver as vls
 from config import G, ORIGIN, SIZE, parse_config, surface
 
 plt.rcParams.update(
@@ -25,17 +25,13 @@ eps_safe = 1e-30
 errors_u = np.zeros(n_range.size)
 errors_du = np.zeros(n_range.size)
 for i, n in enumerate(n_range):
-    nx = ny = n
-    centers = (np.arange(-G, n + G) + 0.5) / n
+    centers = (np.arange(n) + 0.5) / n
     x = ORIGIN[0] + SIZE[0] * centers
     y = ORIGIN[1] + SIZE[1] * centers
-    with h5py.File(
-        f"{file_path}/poisson_{n}_000000.h5",
-        "r",
-    ) as f:
-        phi = f["VTKHDF/CellData/phi"][:].reshape(nx + 2 * G, ny + 2 * G)
-        Ex = f["VTKHDF/CellData/Ex"][:].reshape(nx + 2 * G, ny + 2 * G)
-        Ey = f["VTKHDF/CellData/Ey"][:].reshape(nx + 2 * G, ny + 2 * G)
+    snapshot = vls.open(f"{file_path}/poisson_{n}_000000.h5")[0]
+    phi = snapshot["phi"].structured
+    Ex = snapshot["Ex"].structured
+    Ey = snapshot["Ey"].structured
 
     X, Y = np.meshgrid(x, y, indexing="ij")
     # Region mask via the level-set sign at every grid point.
@@ -61,11 +57,11 @@ for i, n in enumerate(n_range):
     u = phi
     dudx, dudy = -Ex, -Ey
 
-    errors_u[i] = np.linalg.norm((u - u_exact)[G:-G, G:-G].flat, np.inf)
+    errors_u[i] = np.linalg.norm((u - u_exact).flat, np.inf)
     errors_du[i] = np.linalg.norm(
         np.append(
-            (dudx - dudx_exact)[G:-G, G:-G].flat,
-            (dudy - dudy_exact)[G:-G, G:-G].flat,
+            (dudx - dudx_exact).flat,
+            (dudy - dudy_exact).flat,
         ),
         np.inf,
     )

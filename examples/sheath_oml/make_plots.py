@@ -1,12 +1,12 @@
-import glob
 import os
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Wedge
 from sheath_oml import OMLParameters, solve_oml
 from config import parse_config
+
+import vlasolver as vls
 
 plt.rcParams.update(
     {
@@ -22,14 +22,12 @@ plt.rcParams.update(
 
 # quarter domain [0, 20]^2, cylinder at the origin (see main.py)
 cfg = parse_config()
-nx, ny = cfg.n[:2]
-G = cfg.ngc
 Lx, Ly = cfg.Lx, cfg.Ly
 x_min, y_min = 0, 0
 is_include_circle = True
 
-# Due to the initial unbalance, the potential rings at the box-scale 
-# electron plasma oscillation (period ~6 / omega_pe, decay time ~70 / omega_pe), 
+# Due to the initial unbalance, the potential rings at the box-scale
+# electron plasma oscillation (period ~6 / omega_pe, decay time ~70 / omega_pe),
 # All fields below are time averaged to save simulation time
 # (None = last output). Skip the initial transient, and cover several periods.
 avg_start_step = cfg.avg_start_step
@@ -38,24 +36,25 @@ ringing_period = 2 * np.pi  # ~1 / omega_pe, for reporting the window length onl
 
 file_path = os.path.dirname(os.path.realpath(__file__))
 # the writer zero-pads the step to the width of total_steps, so match any padding
-outputs = {}
-for path in glob.glob(f"{cfg.out_dir}/output_*.h5"):
-    outputs[int(os.path.basename(path)[len("output_") : -len(".h5")])] = path
+try:
+    run = vls.open(cfg.out_dir, prefix="output")
+except FileNotFoundError:
+    raise FileNotFoundError(f"no outputs in {cfg.out_dir} within the averaging window") from None
+snapshots = {snapshot.step: snapshot for snapshot in (vls.open(path)[0] for path in run.paths)}
 steps = sorted(
-    s for s in outputs if s >= avg_start_step and (avg_end_step is None or s <= avg_end_step)
+    s for s in snapshots if s >= avg_start_step and (avg_end_step is None or s <= avg_end_step)
 )
 if not steps:
     raise FileNotFoundError(f"no outputs in {cfg.out_dir} within the averaging window")
 
 fields = {"ni": 0.0, "ne": 0.0, "phi": 0.0, "ni_bound": 0.0}
 for s in steps:
-    with h5py.File(outputs[s], "r") as f:
-        for k in fields:
-            fields[k] = fields[k] + f[f"VTKHDF/CellData/{k}"][:].reshape(nx + 2 * G, ny + 2 * G)
+    snapshot = snapshots[s]
+    for k in fields:
+        fields[k] = fields[k] + snapshot[k].structured
 ni, ne, phi, ni_bound = (fields[k] / len(steps) for k in ["ni", "ne", "phi", "ni_bound"])
 
-with h5py.File(outputs[steps[0]], "r") as snapshot:
-    dt = snapshot.attrs["dt"]
+dt = float(snapshots[steps[0]].metadata["dt"])
 t_window = (steps[-1] - steps[0]) * dt
 print(
     f"Averaging {len(steps)} outputs, steps {steps[0]}-{steps[-1]} "
@@ -63,27 +62,32 @@ print(
 )
 avg_label = f"$\\langle\\cdot\\rangle_t$, $t\\in[{steps[0] * dt:g}, {steps[-1] * dt:g}]$"
 
-dx = Lx / nx
-dy = Ly / ny
-x = np.arange(dx / 2 - G * dx + x_min, x_min + Lx + G * dx, dx)
-y = np.arange(dy / 2 - G * dy + y_min, y_min + Ly + G * dy, dy)
+mesh = snapshots[steps[0]].mesh
+x = np.unique(mesh.centers[:, 0])
+y = np.unique(mesh.centers[:, 1])
 X, Y = np.meshgrid(x, y, indexing="ij")
+
+
+def add_circle(ax):
+    if is_include_circle:
+        ax.add_patch(
+            Wedge(
+                center=(0, 0),
+                r=cfg.radius,
+                theta1=0,
+                theta2=90,
+                facecolor="white",
+                edgecolor="k",
+                linewidth=2,
+            )
+        )
+
 
 fig, ax = plt.subplots()
 c = ax.contourf(X, Y, ni, cmap="jet", levels=50)
 plt.colorbar(c)
 plt.title(f"$n_i$, {avg_label}", fontsize=12)
-if is_include_circle:
-    circle = Wedge(
-        center=(0, 0),
-        r=cfg.radius,
-        theta1=0,
-        theta2=90,
-        facecolor="white",
-        edgecolor="k",
-        linewidth=2,
-    )
-    ax.add_patch(circle)
+add_circle(ax)
 ax.set_xlim(x_min, x_min + Lx)
 ax.set_ylim(y_min, y_min + Ly)
 ax.set_xlabel("$x/\\lambda_D$")
@@ -95,17 +99,7 @@ fig, ax = plt.subplots()
 c = ax.contourf(X, Y, ni - ne, cmap="jet", levels=50)
 plt.colorbar(c)
 plt.title(f"$\\rho$, {avg_label}", fontsize=12)
-if is_include_circle:
-    circle = Wedge(
-        center=(0, 0),
-        r=cfg.radius,
-        theta1=0,
-        theta2=90,
-        facecolor="white",
-        edgecolor="k",
-        linewidth=2,
-    )
-    ax.add_patch(circle)
+add_circle(ax)
 ax.set_xlim(x_min, x_min + Lx)
 ax.set_ylim(y_min, y_min + Ly)
 ax.set_xlabel("$x/\\lambda_D$")
@@ -117,17 +111,7 @@ fig, ax = plt.subplots()
 c = ax.contourf(X, Y, phi, cmap="jet", levels=50)
 plt.colorbar(c)
 plt.title(f"$e\\phi/k_BT_e$, {avg_label}", fontsize=12)
-if is_include_circle:
-    circle = Wedge(
-        center=(0, 0),
-        r=cfg.radius,
-        theta1=0,
-        theta2=90,
-        facecolor="white",
-        edgecolor="k",
-        linewidth=2,
-    )
-    ax.add_patch(circle)
+add_circle(ax)
 ax.set_xlim(x_min, x_min + Lx)
 ax.set_ylim(y_min, y_min + Ly)
 ax.set_xlabel("$x/\\lambda_D$")
@@ -137,7 +121,7 @@ plt.savefig(f"{file_path}/potential.png")
 
 # Radial cut along +x through the first interior row (y = dy/2), interior cells
 # only (ghost cells hold boundary data, e.g. the half-Maxwellian injection).
-jc = G
+jc = 0
 cut = (x > 0) & (x < x_min + Lx)
 r_cut = np.hypot(x[cut], y[jc])
 
@@ -164,14 +148,6 @@ plt.savefig(f"{file_path}/potential_profiles.png")
 plt.figure()
 line_i = plt.plot(r_cut, ni[cut, jc], "o", fillstyle="none", label="$n_i$")[0]
 line_e = plt.plot(r_cut, ne[cut, jc], "o", fillstyle="none", label="$n_e$")[0]
-# line_b = plt.plot(r_cut, ni_bound[cut, jc], "s", fillstyle="none", label="$n_{i,bound}$")[0]
-# plt.plot(
-#     r_cut,
-#     ni[cut, jc] - ni_bound[cut, jc],
-#     "x",
-#     color=line_i.get_color(),
-#     label="$n_i - n_{i,bound}$",
-# )
 plt.plot(xx, sol.density(xx)[0], "-", color=line_i.get_color(), label="$n_{ia}$")
 plt.plot(xx, sol.density(xx)[1], "-", color=line_e.get_color(), label="$n_{ea}$")
 plt.xlabel("$r/\\lambda_D$")

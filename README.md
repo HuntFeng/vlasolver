@@ -53,6 +53,8 @@ uv run --with-requirements examples/cylinder/requirements.txt \
     python examples/cylinder/make_plots.py
 ```
 
+For cluster users, an [example Slurm script](run.sh.example) is available.
+
 With pip, install the plotting dependencies first with
 `python -m pip install -r examples/cylinder/requirements.txt`, then run
 `python examples/cylinder/make_plots.py`.

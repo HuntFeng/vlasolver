@@ -3,7 +3,7 @@
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:1
 #SBATCH --ntasks=1
-#SBATCH --account=CHEN_CUI
+#SBATCH --account=<your_account>
 #SBATCH --output=output_%j.log
 
 set -euo pipefail
@@ -12,4 +12,4 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 example=${1:-star}
 if (( $# )); then shift; fi
-exec srun --ntasks=1 "$PWD/.venv/bin/python" -u "examples/$example/main.py" "$@"
+srun "$PWD/.venv/bin/python" -u "examples/$example/main.py" "$@"
